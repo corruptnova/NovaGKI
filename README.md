@@ -14,14 +14,15 @@ These are GKI kernels: one image per kernel line, for every device whose stock k
 |---|---|---|---|
 | 5.10 | 12 | `android12-5.10` | `5.10.` and `android12` |
 | 5.15 | 13 | `android13-5.15` | `5.15.` and `android13` |
+| 5.15 | 14 | `android14-5.15` | `5.15.` and `android14` |
 | 6.1 | 14 | `android14-6.1` | `6.1.` and `android14` |
 | 6.6 | 15 | `android15-6.6` | `6.6.` and `android15` |
 | 6.12 | 16 | `android16-6.12` | `6.12.` and `android16` |
 
-Check Settings → About phone → Kernel version, or run `uname -r`, and download the zip for the matching line. The Android number in the kernel version is the release the kernel was built for, which can be older than the Android version your phone runs now. The installer stops if the running kernel isn't on the zip's Linux version.
+Check Settings → About phone → Kernel version, or run `uname -r`, and download the zip for the matching line. The two 5.15 lines are told apart by the Android number: `android14-5.15` zips have `android14` in their name, for example `…-android14-5.15.226.zip`. The Android number in the kernel version is the release the kernel was built for, which can be older than the Android version your phone runs now. The installer stops if the running kernel isn't on the zip's Linux version.
 
 > [!IMPORTANT]
-> Only the KMIs in the table are built. Devices on `android13-5.10` or `android14-5.15` have the same Linux version but a different KMI. The installer won't stop you, but vendor modules may not load.
+> Only the KMIs in the table are built. Devices on `android13-5.10` have the same Linux version as `android12-5.10` but a different KMI. The installer won't stop you, but vendor modules may not load. The same goes for flashing an `android13-5.15` zip on an `android14-5.15` device, or the other way round.
 
 Every line builds from AOSP's GKI kernel source.
 
@@ -94,7 +95,7 @@ Add `--suspend` to also check that the phone still suspends. The exit status is 
 - **Source branches:** 6.1 and 6.6 build from the main GKI branches (`android14-6.1`, `android15-6.6`), which Google builds GKI releases from and which get Android security fixes first. GKID used `android15-6.6-lts` for 6.6.
 - **AutoFDO:** uses the sample profile Google ships in the GKI tree (6.6 and 6.12).
 - **6.12 compiler:** 6.12 builds with the clang Google builds GKI 6.12 with (`r536225`, from AOSP's prebuilts); the other lines use Neutron Clang. 6.12 computes symbol checksums from the compiler's debug info, and newer clangs lay that out differently, which changed some checksums from Google's even though the types are the same.
-- **KMI check:** after each build, compares the kernel's exported symbols with Google's GKI ABI on every line. It reports which symbols that phone makers' modules use have changed or gone missing, per vendor symbol list, and ignores symbols exported by Android's own GKI modules. The full list is saved as `kmi-report-<line>-<variant>.txt` in the build artifacts. Every line's KMI matches stock GKI, so a mismatch fails the build (`KMI_STRICT=false` turns it into a warning). On 6.12, where symbol checksums come from the compiler's debug info, the log also explains each changed checksum: the symbol's type string and debug info, and whether a gcc-built copy of the checksum tool gets Google's value.
+- **KMI check:** after each build, compares the kernel's exported symbols with Google's GKI ABI on every line. It reports which symbols that phone makers' modules use have changed or gone missing, per vendor symbol list, and ignores symbols exported by Android's own GKI modules. The full list is saved as `kmi-report-<line>-<variant>.txt` in the build artifacts. On lines whose KMI matches stock GKI a mismatch fails the build (`KMI_STRICT=false` turns it into a warning); that is every line except `android14-5.15`, which only warns until a CI run confirms it matches. On 6.12, where symbol checksums come from the compiler's debug info, the log also explains each changed checksum: the symbol's type string and debug info, and whether a gcc-built copy of the checksum tool gets Google's value.
 - **Stock-style kernel name (optional, `STOCK_NAME`):**
   - Reports a stock-style release (for example `-android15-8-g…`) instead of `-NovaGKI-rN-…`.
   - Can copy a stock kernel's builder, compiler and build date.
@@ -170,14 +171,14 @@ To make it permanent, put the command in a script in `/data/adb/service.d/`.
 
 ## Building
 
-Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** ([`.github/workflows/build.yml`](.github/workflows/build.yml)) and click **Run workflow**. Every `kernel` run publishes a release with all the lines it built: a pre-release by default, or a full release marked Latest with `PRERELEASE` off. Jobs run two at a time, so an `All` run (10 jobs) takes about five times as long as a single line.
+Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** ([`.github/workflows/build.yml`](.github/workflows/build.yml)) and click **Run workflow**. Every `kernel` run publishes a release with all the lines it built: a pre-release by default, or a full release marked Latest with `PRERELEASE` off. Jobs run two at a time, so an `All` run (12 jobs) takes about six times as long as a single line.
 
 | Input | Default | What it does |
 |---|---|---|
 | `TODO` | `kernel` | `kernel` builds and releases; `defconfig` only exports the generated config |
 | `TEST` | `no` | `yes` runs the pipeline without compiling |
 | `LTO` | `fullLTO` | `fullLTO`, `thinLTO` or `noneLTO` |
-| `KERNEL_VERSION` | `All` | Kernel line to build: `All`, `5.10`, `5.15`, `6.1`, `6.6` or `6.12` |
+| `KERNEL_VERSION` | `All` | Kernel line to build: `All`, `5.10`, `5.15` (`android13-5.15`), `android14-5.15`, `6.1`, `6.6` or `6.12` |
 | `CLEAN_LTO_CACHE` | on | Clears the ThinLTO cache first |
 | `DROIDSPACES` | on | DroidSpaces support |
 | `NH` | on | NetHunter drivers and patches |
