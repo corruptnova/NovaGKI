@@ -4,7 +4,7 @@ GKI kernels for Android devices on Linux 5.10, 5.15, 6.1, 6.6 and 6.12, with Fin
 
 > [!NOTE]
 > **Based on [GKID Kernels](https://github.com/ahmed-alnassif/GKID-Kernels) by [Ahmed Al-Nassif](https://github.com/ahmed-alnassif).**
-> NovaGKI is a fork of GKID's `dev` branch at [`ef6c99d`](https://github.com/ahmed-alnassif/GKID-Kernels/commit/ef6c99dc6fc10f120cc02c37e721ab959a2fbd9c) (October 2026). Most of the build system, patches and configs come from GKID; [What's different from GKID](#whats-different-from-gkid) lists what changed here. GKID's own 6.1 kernel source is [GKI-Duchamp-6.1](https://github.com/ahmed-alnassif/GKI-Duchamp-6.1). For the original project, its releases and its community, go to GKID.
+> NovaGKI is a fork of GKID's `dev` branch at [`ef6c99d`](https://github.com/ahmed-alnassif/GKID-Kernels/commit/ef6c99dc6fc10f120cc02c37e721ab959a2fbd9c) (October 2026). Most of the build system, patches and configs come from GKID; [What's different from GKID](#whats-different-from-gkid) lists what changed here. For the original project, its releases and its community, go to GKID.
 
 ## Will it work on my device?
 
@@ -36,7 +36,7 @@ Each release has one zip per variant for each kernel line, named `NovaGKI-<varia
 | Variant | Root | Manager app | NoMount |
 |---|---|---|---|
 | **FinaSU+SuSFS** | [FinaSU](https://github.com/LyraVoid/FinaSU) | [FinaSU manager](https://github.com/LyraVoid/FinaSU/releases) | FinaSU's own driver, loaded by FinaSU |
-| **BakaSU+SuSFS** | [BakaSU](https://github.com/Baka-SU/BakaSU) | [BakaSU manager](https://github.com/Baka-SU/BakaSU) | Built in when the build's `NM` option is on |
+| **BakaSU+SuSFS** | [BakaSU](https://github.com/Baka-SU/BakaSU) | [BakaSU manager](https://github.com/Baka-SU/BakaSU) | Built in when the release notes list it as enabled |
 
 Both include SuSFS v2.4.0, Baseband Guard, NTSync, BBRv3 and the hardening and hiding changes below. Neither has KPM.
 
@@ -84,24 +84,14 @@ Add `--suspend` to also check that the phone still suspends. The exit status is 
 ## What's different from GKID
 
 **Root**
-- **FinaSU + SuSFS variant (new):**
-  - Uses SuSFS inline hooks and has preinit enabled.
-  - Trusts the FinaSU release manager through the kernel's second signature slot. The certificate is read from the latest FinaSU release APK at build time.
-  - The build stops if any of this is missing, instead of shipping a kernel the manager can't see.
+- **FinaSU + SuSFS variant (new):** works with the official FinaSU manager app, with SuSFS inline hooks and preinit.
 - **BakaSU SELinux types:** the types BakaSU injects (`ksu`, `ksu_file` and module types) are registered with SuSFS, so SELinux context probes such as Duck Detector's can't confirm them.
 
-**Kernel source and build**
-- **6.1 source:** built from AOSP's `android14-6.1` instead of GKID's [GKI-Duchamp-6.1](https://github.com/ahmed-alnassif/GKI-Duchamp-6.1) device tree. 6.1 now gets the same patch set as the other lines and AOSP fixes as soon as they land, instead of waiting for the device tree to be merged by hand.
-- **Source branches:** 6.1 and 6.6 build from the main GKI branches (`android14-6.1`, `android15-6.6`), which Google builds GKI releases from and which get Android security fixes first. GKID used `android15-6.6-lts` for 6.6.
-- **AutoFDO:** uses the sample profile Google ships in the GKI tree (6.6 and 6.12).
-- **6.12 compiler:** 6.12 builds with the clang Google builds GKI 6.12 with (`r536225`, from AOSP's prebuilts); the other lines use Neutron Clang. 6.12 computes symbol checksums from the compiler's debug info, and newer clangs lay that out differently, which changed some checksums from Google's even though the types are the same.
-- **No LTO on 6.12:** 6.12 always builds without LTO, whatever the `LTO` input says. Its symbol checksums are computed from each object's debug info, which LTO objects don't have until the final link, so with LTO the kernel falls back to the older method and every checksum differs from Google's. Stock GKI 6.12 is built without LTO too.
-- **KMI check:** after each build, compares the kernel's exported symbols with Google's GKI ABI on every line. It reports which symbols that phone makers' modules use have changed or gone missing, per vendor symbol list, and ignores symbols exported by Android's own GKI modules. The full list is saved as `kmi-report-<line>-<variant>.txt` in the build artifacts. On lines whose KMI matches stock GKI a mismatch fails the build (`KMI_STRICT=false` turns it into a warning); that is every line except `android14-5.15`, which only warns until a CI run confirms it matches. On 6.12, where symbol checksums come from the compiler's debug info, the log also explains each changed checksum: the symbol's type string and debug info, and whether a gcc-built copy of the checksum tool gets Google's value.
-- **Stock-style kernel name (optional, `STOCK_NAME`):**
-  - Reports a stock-style release (for example `-android15-8-g…`) instead of `-NovaGKI-rN-…`.
-  - Can copy a stock kernel's builder, compiler and build date.
-  - Always keeps the real patch level, because faking it stops vendor modules from loading and bootloops the phone.
-- **CI:** builds the BakaSU and FinaSU variants for the kernel line you pick, or all lines. Telegram posting and the Telegram upload workflow are removed.
+**Kernel source and compatibility**
+- **6.1 source:** built from AOSP's `android14-6.1` instead of GKID's [GKI-Duchamp-6.1](https://github.com/ahmed-alnassif/GKI-Duchamp-6.1) device tree, so 6.1 gets the same patches as the other lines and AOSP fixes as soon as they land.
+- **Security fixes first:** 6.1 and 6.6 build from the main GKI branches (`android14-6.1`, `android15-6.6`), which get Android security fixes first. GKID used `android15-6.6-lts` for 6.6.
+- **Vendor modules load as on stock:** every line keeps stock GKI's KMI, so the symbol checksums your phone's vendor modules rely on match Google's exactly. Every build checks this.
+- **AutoFDO:** 6.6 and 6.12 are optimized with the profile Google ships in the GKI tree.
 
 **Security and hiding**
 - **Hardening (KMI-safe):** heap memory is zeroed on free, the kernel stack offset is randomized on every syscall, and call-used registers are zeroed on return.
@@ -110,12 +100,8 @@ Add `--suspend` to also check that the phone still suspends. The exit status is 
 
 **Fixes**
 - **Wakelock cap:** the 500 ms cap that GKID's README advertised is now applied. Userspace wakelocks without a timeout expire after 500 ms.
-- **BBRv3:** now on every GKI line, as a separate `bbr3` algorithm next to stock BBR. Every line uses a KMI-safe backport that keeps the TCP structures phone makers' modules use at their stock layout. 6.1 and 6.6 used Google's patch, which grew TCP's congestion-control area and moved every TCP socket field after it. The backports also fix delivery-rate samples breaking after about 71 minutes of uptime, a crash when a connection's BBRv3 state isn't set up yet, and (6.12) ECN marks left on ACKs and retransmits.
+- **BBRv3:** now on every GKI line, as a separate `bbr3` algorithm next to stock BBR, without changing the TCP structures vendor modules use. It also fixes delivery-rate samples breaking after about 71 minutes of uptime, a crash when a connection's BBRv3 state isn't set up yet, and (6.12) ECN marks left on ACKs and retransmits.
 - **SIMD `memcmp` removed on 6.1, 6.6 and 6.12:** it could corrupt a user thread's FP/SIMD registers.
-- **Dropped patches:** `int_sqrt` (slower and wrong for very large inputs) and `lib/string` (unused on arm64).
-- **Patch rebases:** patches are rebased per GKI line and checked against current AOSP.
-- **Post-flash check:** added the on-device check script.
-- **Build identity:** kernels are named NovaGKI (`uname -r` shows `-NovaGKI-rN-…`), report your repo's owner as the builder (`/proc/version`) and use UTC for release dates. The installer shows NovaGKI's banner and links to this repo's issues instead of GKID's Telegram, and no longer credits GKID's author as the builder.
 
 ## What's inside
 
@@ -153,10 +139,10 @@ Add `--suspend` to also check that the phone still suspends. The exit status is 
 - Baseband Guard: blocks unauthorized writes to critical partitions
 - The hardening above
 
-**Build options**
+**Optional features** (the release notes list which ones a release includes)
 - **DroidSpaces:** Linux containers (SysV IPC, namespaces, devtmpfs, netfilter for UFW and Fail2ban)
 - **NetHunter:** monitor mode and packet injection, Realtek rtw88 and other USB Wi-Fi drivers, Bluetooth HCI, SDR. Wireless drivers built as modules ship as a separate `WirelessKSU` module zip.
-- **NoMount:** built into BakaSU kernels when `NM` is on
+- **NoMount:** built into BakaSU kernels (FinaSU loads its own)
 
 ### Switching TCP congestion control
 
@@ -198,7 +184,9 @@ To clear out test builds, run **Delete build pre-releases** ([`.github/workflows
 |---|---|
 | `FINASU_REF` | FinaSU branch or tag to build (default `dev`) |
 | `FINASU_CERT_SIZE`, `FINASU_CERT_HASH` | Manager certificate to trust; skips the APK download |
-| `KMI_STRICT=true` or `false` | Whether a changed or missing symbol that vendor modules use fails the build. Default: on for every line |
+| `KMI_STRICT=true` or `false` | Whether a changed or missing symbol that vendor modules use fails the build. Default: on for every line except `android14-5.15`, which only warns until a CI run confirms its KMI matches |
+
+After each build, the KMI check compares the kernel's exported symbols with Google's GKI ABI and saves the full list as `kmi-report-<line>-<variant>.txt` in the build artifacts.
 
 `build.sh` also supports the Vanilla, KernelSU, Compat and NoDS variants. To build those, add their names to `VARIANTS` and turn on the matching `BUILD_*` flag in the workflow's matrix step.
 
