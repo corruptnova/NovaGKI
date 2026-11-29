@@ -723,6 +723,36 @@ keep_gki_stack_protector() {
     fi
 }
 
+# 6.12 sizes its LSM hook tables at compile time from the LSMs it knows
+# (MAX_LSM_COUNT in include/linux/lsm_count.h), one static call slot per LSM
+# for each hook. Baseband Guard isn't one of them, so at boot the kernel runs
+# out of slots ("out of LSM static calls!?") and drops the LSM after it in
+# CONFIG_LSM's order, the BPF LSM. KernelSU (BakaSU) adds its "ksu" hooks after
+# boot, which on 6.12 need a free slot too, or the kernel panics ("Ran out of
+# static slots"). Count both. The tables aren't part of the KMI, and an unused
+# slot costs a few bytes. Older lines keep LSM hooks in lists, with no limit.
+count_extra_lsms() {
+    local file=include/linux/lsm_count.h lsm cfg
+
+    [[ -f "$file" ]] || return 0
+    for lsm in BBG:BBG KSU:KSU; do
+        cfg="${lsm#*:}"; lsm="${lsm%%:*}"
+        if ! grep -q "${lsm}_LSM_ENABLED" "$file"; then
+            sed -i \
+                -e "/^#define __COUNT_LSMS(/i #if IS_ENABLED(CONFIG_$cfg) /* NovaGKI */\n#define ${lsm}_LSM_ENABLED 1,\n#else\n#define ${lsm}_LSM_ENABLED\n#endif\n" \
+                -e "s/^\([[:space:]]*\)CAPABILITIES_ENABLED\([[:space:]]*\)\\\\\$/&\n\1${lsm}_LSM_ENABLED\2\\\\/" \
+                "$file"
+        fi
+        # Both the definition and its use in MAX_LSM_COUNT
+        if ! grep -q "^#define ${lsm}_LSM_ENABLED 1,$" "$file" \
+            || ! grep -qE "^[[:space:]]+${lsm}_LSM_ENABLED[[:space:]]*\\\\$" "$file"; then
+            error "Couldn't add $lsm to MAX_LSM_COUNT in $file: the kernel would drop an LSM at boot"
+            return 1
+        fi
+    done
+    success "Baseband Guard and KernelSU counted in MAX_LSM_COUNT"
+}
+
 # DroidSpaces and NetHunter turn on System V IPC, and with it IPC namespaces
 # (CONFIG_IPC_NS). Rust binder's binderfs (rust_binder.ko, a GKI module on
 # 6.12+) then calls put_ipc_ns() and compares with &init_ipc_ns, which the
