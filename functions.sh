@@ -122,15 +122,66 @@ kernel_version_le() {
   return 0
 }
 
-apply_ntsync_compat_patch() {
-  local branch="$1"
-  local url="https://github.com/WildKernels/kernel_patches/raw/main/common/ntsync/ntsync_compat_${branch}.patch"
+# NTSync (/dev/ntsync), which Wine and Proton use in Winlator and GameHub.
+# The complete driver landed in Linux 6.14; WildKernels' ntsync_base.patch
+# backports its driver and uapi header. Per GKI line:
+# - 5.10-6.6 have no driver. The base patch adds it; WildKernels' compat patch
+#   for the line adds its Kconfig and Makefile entries (5.10's also backports
+#   lockdep helpers). android14-5.15 has no compat patch, so the entries are
+#   added here instead: the other 5.15 to 6.6 compat patches are just those.
+# - 6.12 has the first upstream version: two ioctls (create a semaphore, post
+#   to it) behind "depends on BROKEN", so CONFIG_NTSYNC=y was dropped. Replace
+#   it with the backport and drop BROKEN.
+# - A tree that already has the complete driver is left alone.
+NTSYNC_PATCHES="https://github.com/WildKernels/kernel_patches/raw/main/common/ntsync"
 
-  if command curl -LSsf -o /dev/null "$url" 2>/dev/null; then
-    curl -LSs "$url" | patch -p1 --fuzz=3
-    success "NTSync compat patch applied for $branch"
+setup_ntsync() {
+  local kmi="$1" header=include/uapi/linux/ntsync.h compat
+
+  if grep -q 'NTSYNC_IOC_CREATE_MUTEX' "$header" 2>/dev/null; then
+    info "Complete NTSync driver already in the tree"
   else
-    warning "No NTSync compat patch found for $branch"
+    if [ -f drivers/misc/ntsync.c ]; then
+      info "Replacing the in-tree early NTSync driver with the complete backport"
+      rm -f drivers/misc/ntsync.c "$header"
+    fi
+    curl -LSsf "$NTSYNC_PATCHES/ntsync_base.patch" | apply_patch_file || {
+      error "NTSync base patch failed"
+      return 1
+    }
+  fi
+
+  if compat=$(curl -LSsf "$NTSYNC_PATCHES/ntsync_compat_${kmi}.patch" 2>/dev/null) && [ -n "$compat" ]; then
+    # Dry run first, and no .rej files: on a second run it's already applied
+    if echo "$compat" | patch -p1 --fuzz=3 --forward --batch --dry-run -r - >/dev/null 2>&1; then
+      echo "$compat" | patch -p1 --fuzz=3 --forward --batch -r - --no-backup-if-mismatch >/dev/null
+      success "NTSync compat patch applied for $kmi"
+    else
+      info "NTSync compat patch for $kmi already applied or doesn't apply; checking the result below"
+    fi
+  else
+    info "No NTSync compat patch for $kmi"
+  fi
+
+  # Kconfig and Makefile entries, where the compat patch didn't add them
+  if ! grep -q '^config NTSYNC$' drivers/misc/Kconfig; then
+    sed -i '0,/^config /{/^config /i config NTSYNC\n\ttristate "NT synchronization primitive emulation"\n\tdefault m\n\thelp\n\t  This module provides kernel support for emulation of Windows NT\n\t  synchronization primitives. It is not a hardware driver.\n\n\t  To compile this driver as a module, choose M here: the\n\t  module will be called ntsync.\n\n\t  If unsure, say N.\n
+}' drivers/misc/Kconfig
+  fi
+  sed -i '/^config NTSYNC$/,/^config /{/^[[:space:]]*depends on BROKEN$/d}' drivers/misc/Kconfig
+  if ! grep -q 'CONFIG_NTSYNC' drivers/misc/Makefile; then
+    # Some trees' Makefile has no newline at the end (android14-5.15)
+    sed -i '$a\' drivers/misc/Makefile
+    echo 'obj-$(CONFIG_NTSYNC)		+= ntsync.o' >> drivers/misc/Makefile
+  fi
+
+  if grep -q 'NTSYNC_IOC_CREATE_MUTEX' "$header" && grep -q '^config NTSYNC$' drivers/misc/Kconfig \
+    && ! sed -n '/^config NTSYNC$/,/^config /p' drivers/misc/Kconfig | grep -q 'depends on BROKEN' \
+    && grep -q 'CONFIG_NTSYNC' drivers/misc/Makefile; then
+    success "NTSync: complete driver, enabled in Kconfig"
+  else
+    error "NTSync isn't set up: CONFIG_NTSYNC would be dropped"
+    return 1
   fi
 }
 
@@ -723,6 +774,36 @@ keep_gki_stack_protector() {
     fi
 }
 
+# 6.12 sizes its LSM hook tables at compile time from the LSMs it knows
+# (MAX_LSM_COUNT in include/linux/lsm_count.h), one static call slot per LSM
+# for each hook. Baseband Guard isn't one of them, so at boot the kernel runs
+# out of slots ("out of LSM static calls!?") and drops the LSM after it in
+# CONFIG_LSM's order, the BPF LSM. KernelSU (BakaSU) adds its "ksu" hooks after
+# boot, which on 6.12 need a free slot too, or the kernel panics ("Ran out of
+# static slots"). Count both. The tables aren't part of the KMI, and an unused
+# slot costs a few bytes. Older lines keep LSM hooks in lists, with no limit.
+count_extra_lsms() {
+    local file=include/linux/lsm_count.h lsm cfg
+
+    [[ -f "$file" ]] || return 0
+    for lsm in BBG:BBG KSU:KSU; do
+        cfg="${lsm#*:}"; lsm="${lsm%%:*}"
+        if ! grep -q "${lsm}_LSM_ENABLED" "$file"; then
+            sed -i \
+                -e "/^#define __COUNT_LSMS(/i #if IS_ENABLED(CONFIG_$cfg) /* NovaGKI */\n#define ${lsm}_LSM_ENABLED 1,\n#else\n#define ${lsm}_LSM_ENABLED\n#endif\n" \
+                -e "s/^\([[:space:]]*\)CAPABILITIES_ENABLED\([[:space:]]*\)\\\\\$/&\n\1${lsm}_LSM_ENABLED\2\\\\/" \
+                "$file"
+        fi
+        # Both the definition and its use in MAX_LSM_COUNT
+        if ! grep -q "^#define ${lsm}_LSM_ENABLED 1,$" "$file" \
+            || ! grep -qE "^[[:space:]]+${lsm}_LSM_ENABLED[[:space:]]*\\\\$" "$file"; then
+            error "Couldn't add $lsm to MAX_LSM_COUNT in $file: the kernel would drop an LSM at boot"
+            return 1
+        fi
+    done
+    success "Baseband Guard and KernelSU counted in MAX_LSM_COUNT"
+}
+
 # DroidSpaces and NetHunter turn on System V IPC, and with it IPC namespaces
 # (CONFIG_IPC_NS). Rust binder's binderfs (rust_binder.ko, a GKI module on
 # 6.12+) then calls put_ipc_ns() and compares with &init_ipc_ns, which the
@@ -839,43 +920,81 @@ setup_gki_clang() {
     success "Google clang: $("$dest/bin/clang" --version | head -n1)"
 }
 
+# Google's prebuilt Rust toolchains (AOSP platform/prebuilts/rust), pinned to
+# a commit like the clang above. GKI's Rust code has to be built with these:
+# CONFIG_RUST_INLINE_HELPERS links clang-compiled C helpers into the Rust code
+# as LLVM bitcode, so rustc must be on the same LLVM as GKI's clang. Upstream
+# rustc 1.82.0 (LLVM 19.1.1) with clang r536225 (LLVM 19.0.1) compiled 6.12's
+# Rust ashmem init into a trap right after its first lock, and every boot
+# panicked (r32); Android's 1.82.0 (LLVM 19.0.1) compiles it correctly.
+GKI_RUST_REPO="https://android.googlesource.com/platform/prebuilts/rust"
+GKI_RUST_COMMIT="b9c747ff3d3c30c2014b6f94f8599415010ac37f"
+
 # 6.12+ GKI builds parts of the kernel in Rust: ashmem (CONFIG_ASHMEM depends
 # on RUST), the Rust binder module and its vendor hooks. Without a Rust
 # toolchain Kconfig quietly drops CONFIG_RUST, so those go missing: no
 # /dev/ashmem, and vendor modules using RUST_BINDER_LAYOUT, the Rust binder
-# hooks or the ashmem exports can't load. Install the rustc version the branch
-# pins in build.config.constants, with rust-src (the kernel builds core/alloc)
-# and bindgen (generates the C bindings).
+# hooks or the ashmem exports can't load. Install Google's rustc for the
+# version the branch pins in build.config.constants (with the library sources
+# the kernel builds core/alloc from) and bindgen (generates the C bindings).
+# Fails rather than fall back to another rustc, which can build a kernel that
+# doesn't boot.
 setup_rust_toolchain() {
-    local ksrc="$1" bindgen_ver="0.69.5" ver libdir
+    local ksrc="$1" bindgen_ver="0.69.5" ver dir dest archive libdir
 
     if ! grep -q '^CONFIG_RUST=y' "$ksrc/arch/arm64/configs/gki_defconfig" 2>/dev/null; then
         info "No Rust in this line's GKI config - skipping the Rust toolchain"
         return 0
     fi
 
-    # e.g. RUSTC_VERSION=1.82.0.p2 (Android's patch level) -> 1.82.0
-    ver=$(sed -n 's/^RUSTC_VERSION=//p' "$ksrc/build.config.constants" 2>/dev/null | sed -E 's/\.p[0-9]+$//')
+    # e.g. RUSTC_VERSION=1.82.0.p2 (Android's patch level) -> linux-x86/1.82.0
+    ver=$(sed -n 's/^RUSTC_VERSION=//p' "$ksrc/build.config.constants" 2>/dev/null)
+    dir=$(echo "$ver" | sed -E 's/\.p[0-9]+$//')
     if [[ -z "$ver" ]]; then
-        warning "RUSTC_VERSION not found in build.config.constants - building without Rust"
-        return 0
+        error "RUSTC_VERSION not found in build.config.constants"
+        return 1
     fi
 
     # Keep the toolchain inside the work dir: build.sh's disk cleanup before the
     # kernel build deletes ~/.cargo and ~/.rustup, and Kconfig re-checks Rust then
-    export CARGO_HOME="${WORKDIR:-$PWD}/.rust/cargo" RUSTUP_HOME="${WORKDIR:-$PWD}/.rust/rustup"
-    export PATH="$CARGO_HOME/bin:$PATH"
-    if [[ ! -x "$CARGO_HOME/bin/rustup" ]]; then
-        command curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none \
-            || { warning "rustup install failed - building without Rust"; return 0; }
+    dest="${WORKDIR:-$PWD}/.rust/android-$dir"
+    export CARGO_HOME="${WORKDIR:-$PWD}/.rust/cargo"
+    if [[ -x "$dest/bin/rustc" ]] && "$dest/bin/rustc" --version | grep -q "^rustc $dir"; then
+        success "Google Rust $dir already installed"
+    else
+        log "Downloading Google's Rust $ver (the toolchain GKI's Rust code is built with)"
+        archive="${WORKDIR:-$PWD}/.rust/rust-$dir.tar.gz"
+        rm -rf "$dest" && mkdir -p "$dest"
+        # A transfer stalled below 100 KB/s for 2 minutes fails instead of hanging
+        if ! curl -fsSL --speed-limit 102400 --speed-time 120 -o "$archive" \
+            "$GKI_RUST_REPO/+archive/$GKI_RUST_COMMIT/linux-x86/$dir.tar.gz"; then
+            error "Failed to download Rust $dir from $GKI_RUST_REPO at $GKI_RUST_COMMIT (if this line now pins a newer Rust, update GKI_RUST_COMMIT)"
+            rm -rf "$archive" "$dest"
+            return 1
+        fi
+        # Only the host compiler and its libraries, the host std (proc macros)
+        # and the library sources: the other targets' std are most of the archive
+        if ! tar -xzf "$archive" -C "$dest" --wildcards bin/rustc bin/rustdoc bin/rustfmt bin/cargo \
+            lib64 'lib/lib*.so' lib/rustlib/src lib/rustlib/x86_64-unknown-linux-gnu lib/rustlib/etc; then
+            error "Failed to extract Rust $dir"
+            # A partial install could pass the "already installed" check next time
+            rm -rf "$archive" "$dest"
+            return 1
+        fi
+        rm -f "$archive"
+        if ! "$dest/bin/rustc" --version | grep -q "^rustc $dir"; then
+            error "Rust $dir archive doesn't contain rustc $dir: $("$dest/bin/rustc" --version 2>&1)"
+            return 1
+        fi
     fi
-    rustup toolchain install "$ver" --profile minimal --component rust-src,rustfmt \
-        || { warning "Rust $ver install failed - building without Rust"; return 0; }
-    export RUSTUP_TOOLCHAIN="$ver"
+    export PATH="$dest/bin:$CARGO_HOME/bin:$PATH"
+    unset RUSTUP_TOOLCHAIN
 
     if ! bindgen --version 2>/dev/null | grep -q " $bindgen_ver$"; then
-        cargo install bindgen-cli --version "$bindgen_ver" --locked \
-            || { warning "bindgen install failed - building without Rust"; return 0; }
+        if ! RUSTC="$dest/bin/rustc" cargo install bindgen-cli --version "$bindgen_ver" --locked; then
+            error "bindgen $bindgen_ver install failed"
+            return 1
+        fi
     fi
 
     # bindgen loads libclang at runtime; use the compiler's own when it ships one
@@ -884,7 +1003,7 @@ setup_rust_toolchain() {
         export LIBCLANG_PATH="$(cd "$libdir" && pwd)"
     fi
 
-    success "Rust toolchain: $(rustc --version | cut -d' ' -f1-2), $(bindgen --version), libclang from ${LIBCLANG_PATH:-the system}"
+    success "Rust toolchain: $(rustc --version), $(bindgen --version), libclang from ${LIBCLANG_PATH:-the system}"
 }
 
 # Zero heap memory on free by default without CONFIG_INIT_ON_FREE_DEFAULT_ON.

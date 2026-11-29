@@ -129,7 +129,7 @@ export PATH="${CLANG_BIN}:$PATH"
 echo "::endgroup::"
 
 echo "::group::[*] Rust toolchain"
-setup_rust_toolchain "$KSRC"
+setup_rust_toolchain "$KSRC" || exit 1
 echo "::endgroup::"
 
 export CCACHE_DIR="$HOME/.ccache"
@@ -199,17 +199,13 @@ fi
 apply_patch_file "$KERNEL_PATCHES/hiding/fake_config.patch"
 
 
-if kernel_version_lt "$KERNEL_VERSION" "6.12"; then
-  log "Applying NTSync patches..."
-  curl -LSs "https://github.com/WildKernels/kernel_patches/raw/main/common/ntsync/ntsync_base.patch" | apply_patch_file
-
-  apply_ntsync_compat_patch "$KERNEL_KMI"
-  success "NTSync patches applied"
-fi
+log "Setting up NTSync..."
+setup_ntsync "$KERNEL_KMI" || echo "::warning::${GKI_LINE}: NTSync isn't set up, so this build has no /dev/ntsync"
 
 log "BBG included"
 wget -qO- "https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh" | bash
 sed -i '/^config LSM$/,/^help$/{ /^[[:space:]]*default/ { /baseband_guard/! s/selinux/selinux,baseband_guard/ } }' "security/Kconfig"
+count_extra_lsms || exit 1
 
 if [ "$KSU" = "no" ] || [ "$KSU" = "vnlto" ] || [ "$No_DS" = "true" ]; then
   export DROIDSPACES="false"
@@ -683,6 +679,24 @@ sed -i \
   -e "s#^ui_print \"Please join our community.*#ui_print \"Help and bug reports: ${GKI_RELEASES_REPO}/issues\"#" \
   -e "/t\.me\/ahmed_alnassif_tg/d" \
   $WORKDIR/anykernel/anykernel.sh
+
+# The installer only checks the Linux version, which lets an android13-5.15 zip
+# onto an android14-5.15 phone. Also check the KMI's Android number, from the
+# running kernel's release (ak3/kmi-check.sh, after the Linux version check).
+ZIP_KMI="${KERNEL_KMI%%-*}"
+if [[ "$ZIP_KMI" =~ ^android[0-9]+$ ]]; then
+  sed "s/@ZIP_KMI@/$ZIP_KMI/" "$WORKDIR/ak3/kmi-check.sh" > "$WORKDIR/ak3-kmi-check.sh"
+  sed -i '/^\[\[ "\$kernel_version" == "\$supported_kernel" \]\] && kernel_supported=true$/r '"$WORKDIR/ak3-kmi-check.sh" \
+    "$WORKDIR/anykernel/anykernel.sh"
+  rm -f "$WORKDIR/ak3-kmi-check.sh"
+  if ! grep -q "^supported_kmi=\"$ZIP_KMI\"$" "$WORKDIR/anykernel/anykernel.sh"; then
+    error "Couldn't add the KMI check to AnyKernel3's anykernel.sh (has its kernel version check changed?)"
+    exit 1
+  fi
+  success "Installer checks the KMI: $ZIP_KMI-$KERNEL_VERSION"
+else
+  warning "No KMI for $GKI_LINE ('$KERNEL_KMI'): the installer only checks the Linux version"
+fi
 
 cd anykernel
 log "Zipping anykernel"

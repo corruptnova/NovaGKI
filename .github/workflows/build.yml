@@ -89,6 +89,15 @@ on:
         type: boolean
         default: true
 
+      BOOT_TEST:
+        description: "Boot each kernel in QEMU and check its features: warn on a failure, fail the build (strict), or skip (off)"
+        default: "warn"
+        type: choice
+        options:
+          - "warn"
+          - "strict"
+          - "off"
+
 env:
   MAN_DISABLE: true
   DEBIAN_FRONTEND: noninteractive
@@ -196,6 +205,18 @@ jobs:
           export GIT_CLONE_PROTECTION_ACTIVE=false
           chmod +x *.sh py/*.py
           ./build.sh
+
+      # Boots the new Image in an emulated arm64 machine with a busybox ramdisk
+      # and checks it reaches userspace with this build's features. The serial
+      # log goes into the build artifacts as boot-test-<line>-<variant>.log.
+      - name: Boot test (QEMU)
+        if: inputs.TODO == 'kernel' && inputs.TEST != 'yes' && inputs.BOOT_TEST != 'off'
+        env:
+          BOOT_TEST: ${{ inputs.BOOT_TEST }}
+          HARDENING: ${{ inputs.HARDENING }}
+        run: |
+          bash scripts/qemu-boot-test.sh --outdir out --log-dir artifacts \
+            --name "${KERNEL_VERSION}-${VARIANT}"
 
       - name: Create KernelSU module for wireless modules
         if: ${{ inputs.NH }}
