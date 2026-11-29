@@ -178,7 +178,9 @@ Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** (
 | `PRERELEASE` | on | Publishes a pre-release; off publishes a full release marked Latest |
 | `BOOT_TEST` | `strict` | Boots each kernel in QEMU and checks its features. `strict` fails the build and leaves that kernel out of the release, `warn` only reports a failure, `off` skips it |
 
-To clear out test builds, run **Delete build pre-releases** ([`.github/workflows/delete-prereleases.yml`](.github/workflows/delete-prereleases.yml)). It deletes every `vYY.MM.DD-rN` pre-release and its tag, never full releases or the `ci-ccache-store` build cache, and only lists them unless `DRY_RUN` is off.
+To clear out test builds, run **Clean up pre-releases and old caches** ([`.github/workflows/delete-prereleases.yml`](.github/workflows/delete-prereleases.yml)). It only lists what it would delete unless `DRY_RUN` is off:
+- **`PRERELEASES`:** every `vYY.MM.DD-rN` pre-release and its tag, never full releases.
+- **`CCACHE`:** the compiler caches on the `ci-ccache-store` release for build variants the builder no longer builds. It works out the current variants from the builder's own build matrix, so their caches stay.
 
 `build.sh` also reads these environment variables:
 

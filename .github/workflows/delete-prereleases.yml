@@ -1,4 +1,4 @@
-name: Delete build pre-releases
+name: Clean up pre-releases and old caches
 permissions:
   contents: write
 
@@ -6,7 +6,15 @@ on:
   workflow_dispatch:
     inputs:
       DRY_RUN:
-        description: "Only list the pre-releases that would be deleted"
+        description: "Only list what would be deleted"
+        type: boolean
+        default: true
+      PRERELEASES:
+        description: "Delete the vYY.MM.DD-rN build pre-releases and their tags"
+        type: boolean
+        default: true
+      CCACHE:
+        description: "Delete ci-ccache-store's compiler caches for variants the builder no longer builds"
         type: boolean
         default: true
 
@@ -15,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Delete vYY.MM.DD-rN pre-releases and their tags
+        if: inputs.PRERELEASES
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -37,3 +46,62 @@ jobs:
               echo "Deleted: $tag (and its tag)"
             fi
           done
+
+      - name: Checkout source
+        if: inputs.CCACHE
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 1
+
+      # The builder keeps one compiler cache per build variant on the
+      # ci-ccache-store release (ccache-<variant>.tar.zst.part.NNN plus a
+      # .manifest). Variants it no longer builds keep theirs forever, so delete
+      # every archive that isn't one of the builder's current variants, which
+      # py/ccache-keys.py works out from build.yml's own build matrix.
+      - name: Delete compiler caches of variants the builder no longer builds
+        if: inputs.CCACHE
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.DRY_RUN }}
+        run: |
+          set -euo pipefail
+          python3 -c 'import yaml' 2>/dev/null || pip install -q pyyaml
+          live=$(python3 py/ccache-keys.py)
+          if [ -z "$live" ]; then
+            echo "::error::Couldn't work out which variants the builder builds, so nothing is deleted"
+            exit 1
+          fi
+          echo "Keeping the caches of the $(echo "$live" | wc -l) variants the builder builds:"
+          echo "$live" | sed 's/^/  /'
+
+          if ! gh release view ci-ccache-store --repo "$REPO" --json assets \
+              --jq '.assets[] | "\(.name) \(.size)"' > assets.txt; then
+            echo "No ci-ccache-store release"
+            exit 0
+          fi
+
+          count=0; bytes=0
+          while read -r name size; do
+            case "$name" in
+              ccache-*.tar.zst.part.[0-9]*|ccache-*.tar.zst.manifest) ;;
+              *) continue ;;  # not a cache archive: leave it alone
+            esac
+            base="${name%.manifest}"
+            base="${base%.part.*}"
+            grep -qxF "$base" <<<"$live" && continue
+            count=$((count + 1)); bytes=$((bytes + size))
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Would delete: $name ($((size / 1048576)) MiB)"
+            else
+              gh release delete-asset ci-ccache-store "$name" --repo "$REPO" --yes
+              echo "Deleted: $name ($((size / 1048576)) MiB)"
+            fi
+          done < assets.txt
+
+          gib=$(awk -v b="$bytes" 'BEGIN { printf "%.1f", b / 1073741824 }')
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Would delete $count file(s), $gib GiB"
+          else
+            echo "Deleted $count file(s), $gib GiB"
+          fi
