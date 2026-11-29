@@ -90,12 +90,12 @@ on:
         default: true
 
       BOOT_TEST:
-        description: "Boot each kernel in QEMU and check its features: warn on a failure, fail the build (strict), or skip (off)"
-        default: "warn"
+        description: "Boot each kernel in QEMU and check its features: fail the build and keep that kernel out of the release (strict), only warn (warn), or skip (off)"
+        default: "strict"
         type: choice
         options:
-          - "warn"
           - "strict"
+          - "warn"
           - "off"
 
 env:
@@ -215,8 +215,22 @@ jobs:
           BOOT_TEST: ${{ inputs.BOOT_TEST }}
           HARDENING: ${{ inputs.HARDENING }}
         run: |
+          rc=0
           bash scripts/qemu-boot-test.sh --outdir out --log-dir artifacts \
-            --name "${KERNEL_VERSION}-${VARIANT}"
+            --name "${KERNEL_VERSION}-${VARIANT}" || rc=$?
+          if [ "$rc" = 1 ]; then
+            # Failed in strict mode. build.sh already put the kernel zip in
+            # artifacts/, which the release job publishes even when a build
+            # fails: move it where the release doesn't look (it stays in this
+            # job's build artifacts)
+            mkdir -p artifacts/failed-boot-test
+            mv artifacts/*.zip artifacts/failed-boot-test/ 2>/dev/null || true
+            echo "::error::${KERNEL_VERSION}-${VARIANT} failed the boot test, so it's left out of the release. Its zip is in failed-boot-test/ in the build artifacts"
+            exit 1
+          elif [ "$rc" != 0 ]; then
+            # The test couldn't run (no QEMU or busybox): that says nothing about the kernel
+            echo "::warning::${KERNEL_VERSION}-${VARIANT}: the boot test couldn't run (exit $rc), so this kernel is released untested"
+          fi
 
       - name: Create KernelSU module for wireless modules
         if: ${{ inputs.NH }}

@@ -6,7 +6,7 @@
 # stay with the KMI check and post-flash-check.sh on a phone.
 #
 #   scripts/qemu-boot-test.sh [--outdir out] [--name 6.6-FinaSU+SuSFS]
-#                             [--log-dir artifacts] [--mode warn|strict|off]
+#                             [--log-dir artifacts] [--mode strict|warn|off]
 #
 # Reads <outdir>/arch/arm64/boot/Image, <outdir>/.config,
 # <outdir>/include/config/kernel.release and the build's modules. Writes the
@@ -22,7 +22,7 @@ set -uo pipefail
 OUTDIR=out
 NAME=""
 LOG_DIR=artifacts
-MODE="${BOOT_TEST:-warn}"
+MODE="${BOOT_TEST:-strict}"
 TIMEOUT=300
 
 while [ $# -gt 0 ]; do
