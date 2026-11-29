@@ -129,7 +129,7 @@ export PATH="${CLANG_BIN}:$PATH"
 echo "::endgroup::"
 
 echo "::group::[*] Rust toolchain"
-setup_rust_toolchain "$KSRC"
+setup_rust_toolchain "$KSRC" || exit 1
 echo "::endgroup::"
 
 export CCACHE_DIR="$HOME/.ccache"

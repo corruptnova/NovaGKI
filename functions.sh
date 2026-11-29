@@ -839,43 +839,81 @@ setup_gki_clang() {
     success "Google clang: $("$dest/bin/clang" --version | head -n1)"
 }
 
+# Google's prebuilt Rust toolchains (AOSP platform/prebuilts/rust), pinned to
+# a commit like the clang above. GKI's Rust code has to be built with these:
+# CONFIG_RUST_INLINE_HELPERS links clang-compiled C helpers into the Rust code
+# as LLVM bitcode, so rustc must be on the same LLVM as GKI's clang. Upstream
+# rustc 1.82.0 (LLVM 19.1.1) with clang r536225 (LLVM 19.0.1) compiled 6.12's
+# Rust ashmem init into a trap right after its first lock, and every boot
+# panicked (r32); Android's 1.82.0 (LLVM 19.0.1) compiles it correctly.
+GKI_RUST_REPO="https://android.googlesource.com/platform/prebuilts/rust"
+GKI_RUST_COMMIT="b9c747ff3d3c30c2014b6f94f8599415010ac37f"
+
 # 6.12+ GKI builds parts of the kernel in Rust: ashmem (CONFIG_ASHMEM depends
 # on RUST), the Rust binder module and its vendor hooks. Without a Rust
 # toolchain Kconfig quietly drops CONFIG_RUST, so those go missing: no
 # /dev/ashmem, and vendor modules using RUST_BINDER_LAYOUT, the Rust binder
-# hooks or the ashmem exports can't load. Install the rustc version the branch
-# pins in build.config.constants, with rust-src (the kernel builds core/alloc)
-# and bindgen (generates the C bindings).
+# hooks or the ashmem exports can't load. Install Google's rustc for the
+# version the branch pins in build.config.constants (with the library sources
+# the kernel builds core/alloc from) and bindgen (generates the C bindings).
+# Fails rather than fall back to another rustc, which can build a kernel that
+# doesn't boot.
 setup_rust_toolchain() {
-    local ksrc="$1" bindgen_ver="0.69.5" ver libdir
+    local ksrc="$1" bindgen_ver="0.69.5" ver dir dest archive libdir
 
     if ! grep -q '^CONFIG_RUST=y' "$ksrc/arch/arm64/configs/gki_defconfig" 2>/dev/null; then
         info "No Rust in this line's GKI config - skipping the Rust toolchain"
         return 0
     fi
 
-    # e.g. RUSTC_VERSION=1.82.0.p2 (Android's patch level) -> 1.82.0
-    ver=$(sed -n 's/^RUSTC_VERSION=//p' "$ksrc/build.config.constants" 2>/dev/null | sed -E 's/\.p[0-9]+$//')
+    # e.g. RUSTC_VERSION=1.82.0.p2 (Android's patch level) -> linux-x86/1.82.0
+    ver=$(sed -n 's/^RUSTC_VERSION=//p' "$ksrc/build.config.constants" 2>/dev/null)
+    dir=$(echo "$ver" | sed -E 's/\.p[0-9]+$//')
     if [[ -z "$ver" ]]; then
-        warning "RUSTC_VERSION not found in build.config.constants - building without Rust"
-        return 0
+        error "RUSTC_VERSION not found in build.config.constants"
+        return 1
     fi
 
     # Keep the toolchain inside the work dir: build.sh's disk cleanup before the
     # kernel build deletes ~/.cargo and ~/.rustup, and Kconfig re-checks Rust then
-    export CARGO_HOME="${WORKDIR:-$PWD}/.rust/cargo" RUSTUP_HOME="${WORKDIR:-$PWD}/.rust/rustup"
-    export PATH="$CARGO_HOME/bin:$PATH"
-    if [[ ! -x "$CARGO_HOME/bin/rustup" ]]; then
-        command curl -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal --default-toolchain none \
-            || { warning "rustup install failed - building without Rust"; return 0; }
+    dest="${WORKDIR:-$PWD}/.rust/android-$dir"
+    export CARGO_HOME="${WORKDIR:-$PWD}/.rust/cargo"
+    if [[ -x "$dest/bin/rustc" ]] && "$dest/bin/rustc" --version | grep -q "^rustc $dir"; then
+        success "Google Rust $dir already installed"
+    else
+        log "Downloading Google's Rust $ver (the toolchain GKI's Rust code is built with)"
+        archive="${WORKDIR:-$PWD}/.rust/rust-$dir.tar.gz"
+        rm -rf "$dest" && mkdir -p "$dest"
+        # A transfer stalled below 100 KB/s for 2 minutes fails instead of hanging
+        if ! curl -fsSL --speed-limit 102400 --speed-time 120 -o "$archive" \
+            "$GKI_RUST_REPO/+archive/$GKI_RUST_COMMIT/linux-x86/$dir.tar.gz"; then
+            error "Failed to download Rust $dir from $GKI_RUST_REPO at $GKI_RUST_COMMIT (if this line now pins a newer Rust, update GKI_RUST_COMMIT)"
+            rm -rf "$archive" "$dest"
+            return 1
+        fi
+        # Only the host compiler and its libraries, the host std (proc macros)
+        # and the library sources: the other targets' std are most of the archive
+        if ! tar -xzf "$archive" -C "$dest" --wildcards bin/rustc bin/rustdoc bin/rustfmt bin/cargo \
+            lib64 'lib/lib*.so' lib/rustlib/src lib/rustlib/x86_64-unknown-linux-gnu lib/rustlib/etc; then
+            error "Failed to extract Rust $dir"
+            # A partial install could pass the "already installed" check next time
+            rm -rf "$archive" "$dest"
+            return 1
+        fi
+        rm -f "$archive"
+        if ! "$dest/bin/rustc" --version | grep -q "^rustc $dir"; then
+            error "Rust $dir archive doesn't contain rustc $dir: $("$dest/bin/rustc" --version 2>&1)"
+            return 1
+        fi
     fi
-    rustup toolchain install "$ver" --profile minimal --component rust-src,rustfmt \
-        || { warning "Rust $ver install failed - building without Rust"; return 0; }
-    export RUSTUP_TOOLCHAIN="$ver"
+    export PATH="$dest/bin:$CARGO_HOME/bin:$PATH"
+    unset RUSTUP_TOOLCHAIN
 
     if ! bindgen --version 2>/dev/null | grep -q " $bindgen_ver$"; then
-        cargo install bindgen-cli --version "$bindgen_ver" --locked \
-            || { warning "bindgen install failed - building without Rust"; return 0; }
+        if ! RUSTC="$dest/bin/rustc" cargo install bindgen-cli --version "$bindgen_ver" --locked; then
+            error "bindgen $bindgen_ver install failed"
+            return 1
+        fi
     fi
 
     # bindgen loads libclang at runtime; use the compiler's own when it ships one
@@ -884,7 +922,7 @@ setup_rust_toolchain() {
         export LIBCLANG_PATH="$(cd "$libdir" && pwd)"
     fi
 
-    success "Rust toolchain: $(rustc --version | cut -d' ' -f1-2), $(bindgen --version), libclang from ${LIBCLANG_PATH:-the system}"
+    success "Rust toolchain: $(rustc --version), $(bindgen --version), libclang from ${LIBCLANG_PATH:-the system}"
 }
 
 # Zero heap memory on free by default without CONFIG_INIT_ON_FREE_DEFAULT_ON.
