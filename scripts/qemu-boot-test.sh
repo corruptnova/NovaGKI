@@ -71,9 +71,12 @@ trap 'rm -rf "$WORK"' EXIT
 if ! command -v qemu-system-aarch64 >/dev/null; then
 	echo "[*] Installing QEMU"
 	SUDO=""; [ "$(id -u)" = 0 ] || SUDO=sudo
+	# Refresh the package lists first: the build's disk cleanup can leave
+	# them without QEMU
 	for i in 1 2 3; do
+		$SUDO apt-get update -q >/dev/null 2>&1
 		$SUDO apt-get install -y -q --no-install-recommends qemu-system-arm >/dev/null && break
-		$SUDO apt-get update -q >/dev/null; sleep 5
+		sleep 5
 	done
 	command -v qemu-system-aarch64 >/dev/null || { echo "Boot test: couldn't install QEMU" >&2; exit 2; }
 fi
