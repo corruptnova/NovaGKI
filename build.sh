@@ -600,6 +600,7 @@ sudo chmod 600 /swapfile
 sudo mkswap /swapfile
 sudo swapon /swapfile
 success "32GB swap created and activated"
+enable_zswap
 
 sudo sysctl -w vm.swappiness=90
 sudo sysctl -w vm.vfs_cache_pressure=200
@@ -618,8 +619,14 @@ echo "::group::[*] Building kernel"
 # status is kept so the summary is printed before a failed build stops here.
 MEMORY_CSV="$RELEASE_DIR/memory-${GKI_LINE}-${VARIANT}.csv"
 start_memory_monitor "$MEMORY_CSV"
+# make runs under a memory cap (see setup_build_cgroup)
+setup_build_cgroup
 build_rc=0
-make ${MAKE_ARGS[@]} CC="ccache clang" CXX="ccache clang++" CONFIG_FAKE_DISABLE="$FAKE_DISABLE_CONFIGS" || build_rc=$?
+(
+  enter_build_cgroup
+  exec make ${MAKE_ARGS[@]} CC="ccache clang" CXX="ccache clang++" CONFIG_FAKE_DISABLE="$FAKE_DISABLE_CONFIGS"
+) || build_rc=$?
+report_build_cgroup
 stop_memory_monitor "$MEMORY_CSV"
 echo "::endgroup::"
 if [ "$build_rc" -ne 0 ]; then

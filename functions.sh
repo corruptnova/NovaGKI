@@ -132,7 +132,9 @@ start_memory_monitor() {
   local csv="$1"
 
   mkdir -p "$(dirname "$csv")"
-  echo "time,mem_available_mib,swap_used_mib,largest_rss_mib,largest_process" > "$csv"
+  # zswap_stored: swapped-out memory zswap holds compressed in RAM (the rest
+  # of swap_used is on disk); zswap_pool: the RAM that takes
+  echo "time,mem_available_mib,swap_used_mib,largest_rss_mib,largest_process,zswap_stored_mib,zswap_pool_mib" > "$csv"
   # Writes only to the CSV: a background job holding the step's output open
   # could keep the step from finishing
   (
@@ -143,9 +145,11 @@ start_memory_monitor() {
         /^MemAvailable:/ { avail = $2 }
         /^SwapTotal:/ { swap_total = $2 }
         /^SwapFree:/ { swap_free = $2 }
+        /^Zswapped:/ { zswapped = $2 }
+        /^Zswap:/ { zswap_pool = $2 }
         END {
           split(top, p, " ")
-          printf "%s,%d,%d,%d,%s\n", t, avail / 1024, (swap_total - swap_free) / 1024, p[1] / 1024, p[2]
+          printf "%s,%d,%d,%d,%s,%d,%d\n", t, avail / 1024, (swap_total - swap_free) / 1024, p[1] / 1024, p[2], zswapped / 1024, zswap_pool / 1024
         }' /proc/meminfo >> "$csv"
       sleep 10
     done
@@ -169,7 +173,8 @@ stop_memory_monitor() {
     NR > 1 {
       n++
       if (low == "" || $2 < low) { low = $2; low_at = $1; low_proc = $5; low_rss = $4 }
-      if ($3 > swap) { swap = $3; swap_at = $1 }
+      if ($3 > swap) { swap = $3; swap_at = $1; swap_zs = $6; swap_zp = $7 }
+      if ($3 - $6 > disk) disk = $3 - $6
       if ($4 > rss) { rss = $4; rss_proc = $5 }
     }
     END {
@@ -177,13 +182,95 @@ stop_memory_monitor() {
       printf "lowest available %.1f of %.1f GiB at %s (largest process then: %s, %.1f GiB); ", low / 1024, total / 1024, low_at, low_proc, low_rss / 1024
       printf "peak swap in use %.1f GiB", swap / 1024
       if (swap > 0) printf " at %s", swap_at
-      printf "; largest process overall: %s, %.1f GiB|%d\n", rss_proc, rss / 1024, swap
+      if (swap_zs > 0) printf " (zswap held %.1f GiB of it compressed into %.1f GiB of RAM)", swap_zs / 1024, swap_zp / 1024
+      printf "; largest process overall: %s, %.1f GiB|%d\n", rss_proc, rss / 1024, disk
     }' "$csv")
   [ -n "$summary" ] || return 0
   info "Kernel build memory: ${summary%|*}"
+  # What makes swapping slow is the disk: zswap's compressed copies stay in RAM
   if [ "${summary##*|}" -gt 1024 ]; then
-    echo "::warning::The kernel build swapped up to ${summary##*|} MiB: it's near this runner's RAM, and heavy swapping can make GitHub lose the runner. Samples: $(basename "$csv") in the build artifacts"
+    echo "::warning::The kernel build swapped up to ${summary##*|} MiB to disk: it's near this runner's RAM, and heavy swapping can make GitHub lose the runner. Samples: $(basename "$csv") in the build artifacts"
   fi
+}
+
+# zswap keeps swapped-out pages compressed in RAM, in a pool of up to
+# max_pool_percent of it, and writes the coldest ones to the swapfile when
+# the pool fills. A full-LTO link swaps 16-20 GiB on a 16 GB runner; pages
+# read back from that pool instead of the disk are what keep it from
+# thrashing. The runner's kernel has zswap built in but off.
+enable_zswap() {
+  local p=/sys/module/zswap/parameters
+
+  if [ ! -e "$p/enabled" ]; then
+    warning "zswap: not in this runner's kernel, so swapping goes to disk"
+    return 0
+  fi
+  # zstd packs compiler memory tighter than the default; the default stays
+  # if zstd isn't available
+  echo zstd | sudo tee "$p/compressor" >/dev/null 2>&1 || true
+  if ! echo 1 | sudo tee "$p/enabled" >/dev/null 2>&1; then
+    warning "zswap: couldn't turn it on, so swapping goes to disk"
+    return 0
+  fi
+  success "zswap: on, compressing with $(cat "$p/compressor") into up to $(cat "$p/max_pool_percent")% of RAM"
+}
+
+# Memory cap for the kernel build. When the full-LTO link outgrows RAM, the
+# kernel swaps out whatever memory it finds, the GitHub runner's own process
+# included; if that can't answer GitHub in time, the job is lost with no log.
+# In a cgroup of its own whose memory.high is KBUILD_RAM_RESERVE_MIB below
+# RAM, the build is held there and swapped out itself, and the rest stays
+# for the runner. memory.high only reclaims and slows the build down: unlike
+# memory.max, it never kills the linker.
+KBUILD_CGROUP=/sys/fs/cgroup/kernel-build
+KBUILD_RAM_RESERVE_MIB=2048
+
+setup_build_cgroup() {
+  local root=/sys/fs/cgroup total_mib cap_mib
+
+  KBUILD_CGROUP_READY=""
+  if [ ! -f "$root/cgroup.controllers" ] || ! grep -qw memory "$root/cgroup.controllers"; then
+    warning "Memory cap: no cgroup v2 memory controller, so the build runs without one"
+    return 0
+  fi
+  if ! grep -qw memory "$root/cgroup.subtree_control" &&
+    ! echo +memory | sudo tee "$root/cgroup.subtree_control" >/dev/null 2>&1; then
+    warning "Memory cap: couldn't enable the memory controller, so the build runs without one"
+    return 0
+  fi
+  total_mib=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+  cap_mib=$((total_mib - KBUILD_RAM_RESERVE_MIB))
+  if ! sudo mkdir -p "$KBUILD_CGROUP" ||
+    ! echo "$((cap_mib * 1024 * 1024))" | sudo tee "$KBUILD_CGROUP/memory.high" >/dev/null 2>&1; then
+    warning "Memory cap: couldn't set up $KBUILD_CGROUP, so the build runs without one"
+    return 0
+  fi
+  KBUILD_CGROUP_READY=1
+  success "Memory cap: the kernel build keeps up to $(awk -v m="$cap_mib" 'BEGIN { printf "%.1f", m / 1024 }') GiB of RAM and is swapped out past that; $(awk -v m="$KBUILD_RAM_RESERVE_MIB" 'BEGIN { printf "%.1f", m / 1024 }') GiB stay for the runner"
+}
+
+# Call in the subshell that then execs the build: it and everything it starts
+# go into the cgroup, and the memory monitor stays outside it
+enter_build_cgroup() {
+  # Taken here: in "echo $BASHPID | ...", echo runs in a subshell of its own
+  # and $BASHPID would be that short-lived process
+  local pid="$BASHPID"
+
+  [ -n "${KBUILD_CGROUP_READY:-}" ] || return 0
+  echo "$pid" | sudo tee "$KBUILD_CGROUP/cgroup.procs" >/dev/null 2>&1 ||
+    echo "::warning::Memory cap: couldn't move the build into $KBUILD_CGROUP, so it runs without one"
+}
+
+report_build_cgroup() {
+  local peak high
+
+  [ -n "${KBUILD_CGROUP_READY:-}" ] || return 0
+  peak=$(cat "$KBUILD_CGROUP/memory.peak" 2>/dev/null || echo 0)
+  high=$(awk '$1 == "high" { print $2 }' "$KBUILD_CGROUP/memory.events" 2>/dev/null)
+  info "Memory cap: the build's RAM peaked at $(awk -v b="$peak" 'BEGIN { printf "%.1f", b / 1073741824 }') GiB; it went over the cap ${high:-0} time(s) and was swapped back under it"
+  # Empty now that make has exited
+  sudo rmdir "$KBUILD_CGROUP" 2>/dev/null || true
+  KBUILD_CGROUP_READY=""
 }
 
 # NTSync (/dev/ntsync), which Wine and Proton use in Winlator and GameHub.
