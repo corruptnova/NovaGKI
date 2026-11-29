@@ -176,6 +176,7 @@ Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** (
 | `STOCK_NAME` | off | Reports a stock GKI-style kernel release |
 | `STOCK_VERSION` | empty | With `STOCK_NAME`: a stock `Linux version …` line, or just a release suffix, to copy from |
 | `PRERELEASE` | on | Publishes a pre-release; off publishes a full release marked Latest |
+| `BOOT_TEST` | `warn` | Boots each kernel in QEMU and checks its features: `warn` reports a failure, `strict` fails the build, `off` skips it |
 
 To clear out test builds, run **Delete build pre-releases** ([`.github/workflows/delete-prereleases.yml`](.github/workflows/delete-prereleases.yml)). It deletes every `vYY.MM.DD-rN` pre-release and its tag, never full releases or the `ci-ccache-store` build cache, and only lists them unless `DRY_RUN` is off.
 
@@ -188,6 +189,14 @@ To clear out test builds, run **Delete build pre-releases** ([`.github/workflows
 | `KMI_STRICT=true` or `false` | Whether a changed or missing symbol that vendor modules use fails the build. Default: on for every line |
 
 After each build, the KMI check compares the kernel's exported symbols with Google's GKI ABI and saves the full list as `kmi-report-<line>-<variant>.txt` in the build artifacts.
+
+Then the boot test boots the new kernel in an emulated arm64 machine (QEMU) with a small busybox ramdisk, and checks that it reaches userspace without a crash and with the build's features working:
+- **Kernel and root:** the right kernel release; KernelSU, SuSFS, NoMount and Baseband Guard started; the root and hiding options reported as not set in `/proc/config.gz`.
+- **Security modules:** every one the build enables is active.
+- **Features:** BBRv3 as the default, `/dev/ntsync`, `/dev/ashmem`, heap zeroing on free, the wakelock cap and SysV IPC.
+- **Modules:** a module from the build loads.
+
+The serial log is saved as `boot-test-<line>-<variant>.log` in the build artifacts. A boot takes a few seconds. It catches kernels that don't boot or lost a feature, not problems specific to one phone.
 
 `build.sh` also supports the Vanilla, KernelSU, Compat and NoDS variants. To build those, add their names to `VARIANTS` and turn on the matching `BUILD_*` flag in the workflow's matrix step.
 
