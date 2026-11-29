@@ -193,7 +193,7 @@ After each build, the KMI check compares the kernel's exported symbols with Goog
 Then the boot test boots the new kernel in an emulated arm64 machine (QEMU) with a small busybox ramdisk, and checks that it reaches userspace without a crash and with the build's features working:
 - **Kernel and root:** the right kernel release; KernelSU, SuSFS, NoMount and Baseband Guard started; the root and hiding options reported as not set in `/proc/config.gz`.
 - **Security modules:** every one the build enables is active.
-- **Features:** BBRv3 as the default, `/dev/ntsync`, `/dev/ashmem`, heap zeroing on free, the wakelock cap and SysV IPC.
+- **Features:** BBRv3 as the default, NTSync (Wine's semaphore, mutex, event and wait calls work, not just `/dev/ntsync` exists), `/dev/ashmem`, heap zeroing on free, the wakelock cap and SysV IPC.
 - **Modules:** a module from the build loads.
 
 The serial log is saved as `boot-test-<line>-<variant>.log` in the build artifacts. A boot takes a few seconds. It catches kernels that don't boot or lost a feature, not problems specific to one phone.

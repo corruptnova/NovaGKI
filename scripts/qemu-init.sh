@@ -145,6 +145,24 @@ check_dev() { # name expected node
 check_dev ntsync "$EXPECT_NTSYNC" /dev/ntsync
 check_dev ashmem "$EXPECT_ASHMEM" /dev/ashmem
 
+# NTSync works, not just exists: an early driver version also makes the node
+if [ "$EXPECT_NTSYNC" != 1 ]; then
+	skip ntsync_ioctls "not in this build"
+elif [ ! -x /bin/ntsync-test ]; then
+	skip ntsync_ioctls "no test program in the ramdisk"
+else
+	# Without devtmpfs, make the node from the misc device's numbers
+	if [ ! -c /dev/ntsync ] && [ -r /sys/class/misc/ntsync/dev ]; then
+		dev="$(cat /sys/class/misc/ntsync/dev)"
+		mknod /dev/ntsync c "${dev%%:*}" "${dev##*:}"
+	fi
+	result="$(/bin/ntsync-test 2>&1)"
+	case "$result" in
+		"NTSYNC-TEST: PASS "*) pass ntsync_ioctls "${result#NTSYNC-TEST: PASS }" ;;
+		*) fail ntsync_ioctls "${result#NTSYNC-TEST: FAIL }" ;;
+	esac
+fi
+
 # Heap zeroed on free (hardening)
 if [ "$EXPECT_INIT_ON_FREE" != 1 ]; then
 	skip init_on_free "hardening off"

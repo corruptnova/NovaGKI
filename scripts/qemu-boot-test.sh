@@ -92,6 +92,11 @@ dpkg-deb -x "$WORK/busybox.deb" "$WORK/busybox"
 # --- Ramdisk --------------------------------------------------------------------
 cfg() { sed -n "s/^CONFIG_$1=//p" "$CONFIG" | tr -d '"'; }
 on() { [ "$(cfg "$1")" = y ] && echo 1 || echo 0; }
+# Options configs/features.config turns on for every build: expected even when
+# Kconfig dropped them from .config (an unmet dependency), so that fails the
+# test instead of skipping the check
+requested() { grep -q "^CONFIG_$1=y" "$HERE/../configs/features.config" 2>/dev/null; }
+want() { { [ "$(on "$1")" = 1 ] || requested "$1"; } && echo 1 || echo 0; }
 
 # Root and hiding options the kernel reports as not set in /proc/config.gz
 # (CONFIG_FAKE_DISABLE in build.sh)
@@ -123,6 +128,19 @@ fi
 
 mkdir -p "$WORK/rd/bin" "$WORK/rd/proc" "$WORK/rd/sys" "$WORK/rd/dev" "$WORK/rd/tmp"
 cp "$WORK/busybox/usr/bin/busybox" "$WORK/rd/bin/busybox"
+
+# NTSync test program (scripts/ntsync-test.c): freestanding, built with the
+# build's own clang (it targets arm64 and ships lld), else the runner's
+if [ "$(want NTSYNC)" = 1 ]; then
+	for cc in "$HERE/../gki-clang/bin/clang" "$HERE/../neutron-clang/bin/clang" "$(command -v clang)"; do
+		[ -x "$cc" ] || continue
+		"$cc" --target=aarch64-linux-gnu -O2 -static -nostdlib -ffreestanding -fno-builtin \
+			-fno-stack-protector -fno-pic -fuse-ld=lld -Wl,-e,_start \
+			-o "$WORK/rd/bin/ntsync-test" "$HERE/ntsync-test.c" 2>/dev/null && break
+		rm -f "$WORK/rd/bin/ntsync-test"
+	done
+	[ -f "$WORK/rd/bin/ntsync-test" ] || echo "[!] Couldn't build the NTSync test program: only /dev/ntsync will be checked"
+fi
 cp "$HERE/qemu-init.sh" "$WORK/rd/init"
 chmod 755 "$WORK/rd/init" "$WORK/rd/bin/busybox"
 cat > "$WORK/rd/expect" <<EOF
@@ -132,10 +150,10 @@ EXPECT_LSMS='$lsms'
 EXPECT_KSU=$(on KSU)
 EXPECT_SUSFS=$(on KSU_SUSFS)
 EXPECT_NOMOUNT=$(on NOMOUNT)
-EXPECT_BBG=$(on BBG)
+EXPECT_BBG=$(want BBG)
 EXPECT_BBR3=$(on TCP_CONG_BBR3)
 EXPECT_TCP_CC='$(cfg DEFAULT_TCP_CONG)'
-EXPECT_NTSYNC=$(on NTSYNC)
+EXPECT_NTSYNC=$(want NTSYNC)
 EXPECT_ASHMEM=$(on ASHMEM)
 EXPECT_SYSVIPC=$(on SYSVIPC)
 EXPECT_INIT_ON_FREE=$([ "${HARDENING:-true}" = true ] && echo 1 || echo 0)
