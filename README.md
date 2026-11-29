@@ -176,7 +176,7 @@ Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** (
 | `STOCK_NAME` | off | Reports a stock GKI-style kernel release |
 | `STOCK_VERSION` | empty | With `STOCK_NAME`: a stock `Linux version …` line, or just a release suffix, to copy from |
 | `PRERELEASE` | on | Publishes a pre-release; off publishes a full release marked Latest |
-| `BOOT_TEST` | `warn` | Boots each kernel in QEMU and checks its features: `warn` reports a failure, `strict` fails the build, `off` skips it |
+| `BOOT_TEST` | `strict` | Boots each kernel in QEMU and checks its features. `strict` fails the build and leaves that kernel out of the release, `warn` only reports a failure, `off` skips it |
 
 To clear out test builds, run **Delete build pre-releases** ([`.github/workflows/delete-prereleases.yml`](.github/workflows/delete-prereleases.yml)). It deletes every `vYY.MM.DD-rN` pre-release and its tag, never full releases or the `ci-ccache-store` build cache, and only lists them unless `DRY_RUN` is off.
 
