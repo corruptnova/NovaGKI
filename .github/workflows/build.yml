@@ -165,7 +165,11 @@ jobs:
           fi
 
           hold="ci/release-$release"
-          held=$(gh api "repos/$REPO/git/ref/heads/$hold" --jq .object.sha 2>/dev/null || true)
+          # gh prints GitHub's error response on stdout too (404 when there's
+          # no such branch), so only keep what it prints when it succeeds
+          if ! held=$(gh api "repos/$REPO/git/ref/heads/$hold" --jq .object.sha 2>/dev/null); then
+            held=""
+          fi
           if [ "$held" = "$GITHUB_SHA" ]; then
             echo "$hold already points at $GITHUB_SHA"
           elif [ -n "$held" ]; then
