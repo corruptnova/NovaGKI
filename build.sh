@@ -634,9 +634,9 @@ fi
 KMI_REPORT="$RELEASE_DIR/kmi-report-${GKI_LINE}-${VARIANT}.txt"
 KMI_SUMMARY="$WORKDIR/kmi-summary.txt"
 # GKI lines (GKI_LINE) whose KMI matches stock GKI fail the build on a
-# regression; a line left out (android14-5.15, until a CI run shows it matches)
-# only warns. Set KMI_STRICT=true or false to override.
-KMI_STRICT_LINES="5.10 5.15 6.1 6.6 6.12"
+# regression; a new line stays out (only warns) until a CI run shows it
+# matches. Set KMI_STRICT=true or false to override.
+KMI_STRICT_LINES="5.10 5.15 android14-5.15 6.1 6.6 6.12"
 if [ -z "${KMI_STRICT:-}" ]; then
   case " $KMI_STRICT_LINES " in
     *" $GKI_LINE "*) KMI_STRICT=true ;;

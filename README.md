@@ -185,7 +185,7 @@ To clear out test builds, run **Delete build pre-releases** ([`.github/workflows
 |---|---|
 | `FINASU_REF` | FinaSU branch or tag to build (default `dev`) |
 | `FINASU_CERT_SIZE`, `FINASU_CERT_HASH` | Manager certificate to trust; skips the APK download |
-| `KMI_STRICT=true` or `false` | Whether a changed or missing symbol that vendor modules use fails the build. Default: on for every line except `android14-5.15`, which only warns until a CI run confirms its KMI matches |
+| `KMI_STRICT=true` or `false` | Whether a changed or missing symbol that vendor modules use fails the build. Default: on for every line |
 
 After each build, the KMI check compares the kernel's exported symbols with Google's GKI ABI and saves the full list as `kmi-report-<line>-<variant>.txt` in the build artifacts.
 
