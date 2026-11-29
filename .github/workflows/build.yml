@@ -129,12 +129,51 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
+      release: ${{ steps.release-tag.outputs.release }}
 
     steps:
       - name: Checkout source
         uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 1
+
+      # The release at the end goes on the commit being built. GitHub refuses to
+      # let this workflow's token create a release whose tag would be new on a
+      # commit that changes a workflow file and that no branch or tag points
+      # at any more (it needs the workflows permission, which the token can't
+      # have). That happens when something is merged into the branch during
+      # the build. So tag the commit now, while it's still the branch's
+      # latest, and the release only has to use the tag.
+      - name: Name the release and tag the commit being built
+        id: release-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          TODO: ${{ inputs.TODO }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          # build.sh names releases this way, in UTC; the build jobs use this
+          # name, so a run that goes past midnight keeps one name
+          release="$(TZ=UTC date +v%y.%m.%d)-r${RUN_NUMBER}"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Release: $release"
+          if [ "$TODO" = defconfig ]; then
+            echo "defconfig runs don't release, so no tag"
+            exit 0
+          fi
+
+          tagged=$(gh api "repos/$REPO/git/ref/tags/$release" --jq .object.sha 2>/dev/null || true)
+          if [ "$tagged" = "$GITHUB_SHA" ]; then
+            echo "$release already tags $GITHUB_SHA"
+          elif [ -n "$tagged" ]; then
+            echo "::error::Tag $release already exists on $tagged, not on the commit being built ($GITHUB_SHA). Delete it, then run the build again"
+            exit 1
+          elif gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$release" -f sha="$GITHUB_SHA" >/dev/null; then
+            echo "Tagged $GITHUB_SHA as $release"
+          else
+            echo "::warning::Couldn't tag $GITHUB_SHA as $release now; the release will try at the end, which fails if ${GITHUB_REF_NAME} moves on meanwhile"
+          fi
 
       - name: Generate build matrix
         id: set-matrix
@@ -201,6 +240,7 @@ jobs:
           STOCK_VERSION: ${{ inputs.STOCK_VERSION }}
           BUILD_NAME: ${{ matrix.name }}
           RUN_NUM: -r${{ github.run_number }}
+          RELEASE: ${{ needs.prepare.outputs.release }}
         run: |
           export GIT_CLONE_PROTECTION_ACTIVE=false
           chmod +x *.sh py/*.py
@@ -389,8 +429,9 @@ jobs:
         uses: softprops/action-gh-release@v3.0.2
         with:
           name: ${{ env.RELEASE_NAME }}
+          # The prepare job tagged the commit that was built (see there). If it
+          # couldn't, the tag is made now on that commit, not the branch's latest
           tag_name: ${{ env.RELEASE }}
-          # Tag the commit that was built, not the default branch's latest
           target_commitish: ${{ github.sha }}
           prerelease: ${{ inputs.PRERELEASE }}
           make_latest: ${{ inputs.PRERELEASE && 'false' || 'true' }}

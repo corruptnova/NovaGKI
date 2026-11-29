@@ -1,6 +1,7 @@
 name: Clean up pre-releases and old caches
 permissions:
   contents: write
+  actions: read  # which builder runs are still going
 
 on:
   workflow_dispatch:
@@ -10,7 +11,7 @@ on:
         type: boolean
         default: true
       PRERELEASES:
-        description: "Delete the vYY.MM.DD-rN build pre-releases and their tags"
+        description: "Delete the vYY.MM.DD-rN build pre-releases and their tags, and the tags of builds that never released"
         type: boolean
         default: true
       CCACHE:
@@ -31,12 +32,12 @@ jobs:
         run: |
           set -euo pipefail
           # Build pre-releases only: never full releases or ci-ccache-store (the build cache)
-          tags=$(gh release list --repo "$REPO" --limit 1000 --json tagName,isPrerelease \
-            --jq '.[] | select(.isPrerelease) | .tagName' \
-            | grep -E '^v[0-9]{2}\.[0-9]{2}\.[0-9]{2}-r[0-9]+$' || true)
+          build_tag='^v[0-9]{2}\.[0-9]{2}\.[0-9]{2}-r[0-9]+$'
+          gh release list --repo "$REPO" --limit 1000 --json tagName,isPrerelease \
+            --jq '.[] | "\(.tagName) \(.isPrerelease)"' > releases.txt
+          tags=$(awk '$2 == "true" { print $1 }' releases.txt | grep -E "$build_tag" || true)
           if [ -z "$tags" ]; then
             echo "No build pre-releases to delete"
-            exit 0
           fi
           for tag in $tags; do
             if [ "$DRY_RUN" = "true" ]; then
@@ -46,6 +47,29 @@ jobs:
               echo "Deleted: $tag (and its tag)"
             fi
           done
+
+          # The builder tags the commit it builds when a run starts and
+          # releases on that tag at the end, so a run that failed or was
+          # cancelled before releasing leaves a tag with no release. Delete
+          # those, except the tags of runs that haven't finished yet
+          running=$(gh run list --repo "$REPO" --workflow build.yml --limit 100 \
+            --json number,status --jq '.[] | select(.status != "completed") | .number')
+          orphans=$(gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref' \
+            | sed 's#^refs/tags/##' | grep -E "$build_tag" || true)
+          count=0
+          for tag in $orphans; do
+            # Still has a release (a full release, or a pre-release kept above in a dry run)
+            awk -v t="$tag" '$1 == t { found = 1 } END { exit !found }' releases.txt && continue
+            grep -qxF "${tag##*-r}" <<<"$running" && { echo "Keeping $tag: run ${tag##*-r} is still going"; continue; }
+            count=$((count + 1))
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "Would delete tag without a release: $tag"
+            else
+              gh api -X DELETE "repos/$REPO/git/refs/tags/$tag"
+              echo "Deleted tag without a release: $tag"
+            fi
+          done
+          [ "$count" -gt 0 ] || echo "No build tags without a release"
 
       - name: Checkout source
         if: inputs.CCACHE
