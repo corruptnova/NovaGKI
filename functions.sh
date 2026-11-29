@@ -122,15 +122,66 @@ kernel_version_le() {
   return 0
 }
 
-apply_ntsync_compat_patch() {
-  local branch="$1"
-  local url="https://github.com/WildKernels/kernel_patches/raw/main/common/ntsync/ntsync_compat_${branch}.patch"
+# NTSync (/dev/ntsync), which Wine and Proton use in Winlator and GameHub.
+# The complete driver landed in Linux 6.14; WildKernels' ntsync_base.patch
+# backports its driver and uapi header. Per GKI line:
+# - 5.10-6.6 have no driver. The base patch adds it; WildKernels' compat patch
+#   for the line adds its Kconfig and Makefile entries (5.10's also backports
+#   lockdep helpers). android14-5.15 has no compat patch, so the entries are
+#   added here instead: the other 5.15 to 6.6 compat patches are just those.
+# - 6.12 has the first upstream version: two ioctls (create a semaphore, post
+#   to it) behind "depends on BROKEN", so CONFIG_NTSYNC=y was dropped. Replace
+#   it with the backport and drop BROKEN.
+# - A tree that already has the complete driver is left alone.
+NTSYNC_PATCHES="https://github.com/WildKernels/kernel_patches/raw/main/common/ntsync"
 
-  if command curl -LSsf -o /dev/null "$url" 2>/dev/null; then
-    curl -LSs "$url" | patch -p1 --fuzz=3
-    success "NTSync compat patch applied for $branch"
+setup_ntsync() {
+  local kmi="$1" header=include/uapi/linux/ntsync.h compat
+
+  if grep -q 'NTSYNC_IOC_CREATE_MUTEX' "$header" 2>/dev/null; then
+    info "Complete NTSync driver already in the tree"
   else
-    warning "No NTSync compat patch found for $branch"
+    if [ -f drivers/misc/ntsync.c ]; then
+      info "Replacing the in-tree early NTSync driver with the complete backport"
+      rm -f drivers/misc/ntsync.c "$header"
+    fi
+    curl -LSsf "$NTSYNC_PATCHES/ntsync_base.patch" | apply_patch_file || {
+      error "NTSync base patch failed"
+      return 1
+    }
+  fi
+
+  if compat=$(curl -LSsf "$NTSYNC_PATCHES/ntsync_compat_${kmi}.patch" 2>/dev/null) && [ -n "$compat" ]; then
+    # Dry run first, and no .rej files: on a second run it's already applied
+    if echo "$compat" | patch -p1 --fuzz=3 --forward --batch --dry-run -r - >/dev/null 2>&1; then
+      echo "$compat" | patch -p1 --fuzz=3 --forward --batch -r - --no-backup-if-mismatch >/dev/null
+      success "NTSync compat patch applied for $kmi"
+    else
+      info "NTSync compat patch for $kmi already applied or doesn't apply; checking the result below"
+    fi
+  else
+    info "No NTSync compat patch for $kmi"
+  fi
+
+  # Kconfig and Makefile entries, where the compat patch didn't add them
+  if ! grep -q '^config NTSYNC$' drivers/misc/Kconfig; then
+    sed -i '0,/^config /{/^config /i config NTSYNC\n\ttristate "NT synchronization primitive emulation"\n\tdefault m\n\thelp\n\t  This module provides kernel support for emulation of Windows NT\n\t  synchronization primitives. It is not a hardware driver.\n\n\t  To compile this driver as a module, choose M here: the\n\t  module will be called ntsync.\n\n\t  If unsure, say N.\n
+}' drivers/misc/Kconfig
+  fi
+  sed -i '/^config NTSYNC$/,/^config /{/^[[:space:]]*depends on BROKEN$/d}' drivers/misc/Kconfig
+  if ! grep -q 'CONFIG_NTSYNC' drivers/misc/Makefile; then
+    # Some trees' Makefile has no newline at the end (android14-5.15)
+    sed -i '$a\' drivers/misc/Makefile
+    echo 'obj-$(CONFIG_NTSYNC)		+= ntsync.o' >> drivers/misc/Makefile
+  fi
+
+  if grep -q 'NTSYNC_IOC_CREATE_MUTEX' "$header" && grep -q '^config NTSYNC$' drivers/misc/Kconfig \
+    && ! sed -n '/^config NTSYNC$/,/^config /p' drivers/misc/Kconfig | grep -q 'depends on BROKEN' \
+    && grep -q 'CONFIG_NTSYNC' drivers/misc/Makefile; then
+    success "NTSync: complete driver, enabled in Kconfig"
+  else
+    error "NTSync isn't set up: CONFIG_NTSYNC would be dropped"
+    return 1
   fi
 }
 

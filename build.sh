@@ -199,13 +199,8 @@ fi
 apply_patch_file "$KERNEL_PATCHES/hiding/fake_config.patch"
 
 
-if kernel_version_lt "$KERNEL_VERSION" "6.12"; then
-  log "Applying NTSync patches..."
-  curl -LSs "https://github.com/WildKernels/kernel_patches/raw/main/common/ntsync/ntsync_base.patch" | apply_patch_file
-
-  apply_ntsync_compat_patch "$KERNEL_KMI"
-  success "NTSync patches applied"
-fi
+log "Setting up NTSync..."
+setup_ntsync "$KERNEL_KMI" || echo "::warning::${GKI_LINE}: NTSync isn't set up, so this build has no /dev/ntsync"
 
 log "BBG included"
 wget -qO- "https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh" | bash
