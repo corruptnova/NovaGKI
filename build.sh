@@ -612,8 +612,18 @@ echo "::endgroup::"
 
 set -eo pipefail
 echo "::group::[*] Building kernel"
-make ${MAKE_ARGS[@]} CC="ccache clang" CXX="ccache clang++" CONFIG_FAKE_DISABLE="$FAKE_DISABLE_CONFIGS"
+# Record RAM and swap during the build (see start_memory_monitor). make's exit
+# status is kept so the summary is printed before a failed build stops here.
+MEMORY_CSV="$RELEASE_DIR/memory-${GKI_LINE}-${VARIANT}.csv"
+start_memory_monitor "$MEMORY_CSV"
+build_rc=0
+make ${MAKE_ARGS[@]} CC="ccache clang" CXX="ccache clang++" CONFIG_FAKE_DISABLE="$FAKE_DISABLE_CONFIGS" || build_rc=$?
+stop_memory_monitor "$MEMORY_CSV"
 echo "::endgroup::"
+if [ "$build_rc" -ne 0 ]; then
+  echo "[-] ERROR: kernel build (make) exited $build_rc" >> "$BUILD_LOGS"
+  exit "$build_rc"
+fi
 set +eo pipefail
 
 # GKI wants Rust on this line but the kernel was built without it (Kconfig

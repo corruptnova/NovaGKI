@@ -122,6 +122,70 @@ kernel_version_le() {
   return 0
 }
 
+# Memory monitor for the kernel build. Some jobs lose their runner about an
+# hour in, with no log, where the build normally takes 20 minutes: a full-LTO
+# link outgrowing the runner's RAM and thrashing against the swapfile would do
+# that. This samples available RAM, swap in use and the largest process every
+# 10 seconds into a CSV in the build artifacts, and stop_memory_monitor prints
+# the lowest and highest points, so successful builds show how close they get.
+start_memory_monitor() {
+  local csv="$1"
+
+  mkdir -p "$(dirname "$csv")"
+  echo "time,mem_available_mib,swap_used_mib,largest_rss_mib,largest_process" > "$csv"
+  # Writes only to the CSV: a background job holding the step's output open
+  # could keep the step from finishing
+  (
+    set +eo pipefail
+    while :; do
+      top="$(ps -eo rss=,comm= --sort=-rss 2>/dev/null | head -n 1)"
+      awk -v t="$(date -u +%H:%M:%S)" -v top="$top" '
+        /^MemAvailable:/ { avail = $2 }
+        /^SwapTotal:/ { swap_total = $2 }
+        /^SwapFree:/ { swap_free = $2 }
+        END {
+          split(top, p, " ")
+          printf "%s,%d,%d,%d,%s\n", t, avail / 1024, (swap_total - swap_free) / 1024, p[1] / 1024, p[2]
+        }' /proc/meminfo >> "$csv"
+      sleep 10
+    done
+  ) </dev/null >/dev/null 2>&1 &
+  MEMORY_MONITOR_PID=$!
+  info "Memory monitor: sampling every 10 s into $(basename "$csv")"
+}
+
+stop_memory_monitor() {
+  local csv="$1" summary
+
+  # build.sh runs this under set -e: wait returns the killed monitor's status
+  if [ -n "${MEMORY_MONITOR_PID:-}" ]; then
+    kill "$MEMORY_MONITOR_PID" 2>/dev/null || true
+    wait "$MEMORY_MONITOR_PID" 2>/dev/null || true
+    MEMORY_MONITOR_PID=""
+  fi
+  [ -s "$csv" ] || return 0
+
+  summary=$(awk -F, -v total="$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)" '
+    NR > 1 {
+      n++
+      if (low == "" || $2 < low) { low = $2; low_at = $1; low_proc = $5; low_rss = $4 }
+      if ($3 > swap) { swap = $3; swap_at = $1 }
+      if ($4 > rss) { rss = $4; rss_proc = $5 }
+    }
+    END {
+      if (!n) exit
+      printf "lowest available %.1f of %.1f GiB at %s (largest process then: %s, %.1f GiB); ", low / 1024, total / 1024, low_at, low_proc, low_rss / 1024
+      printf "peak swap in use %.1f GiB", swap / 1024
+      if (swap > 0) printf " at %s", swap_at
+      printf "; largest process overall: %s, %.1f GiB|%d\n", rss_proc, rss / 1024, swap
+    }' "$csv")
+  [ -n "$summary" ] || return 0
+  info "Kernel build memory: ${summary%|*}"
+  if [ "${summary##*|}" -gt 1024 ]; then
+    echo "::warning::The kernel build swapped up to ${summary##*|} MiB: it's near this runner's RAM, and heavy swapping can make GitHub lose the runner. Samples: $(basename "$csv") in the build artifacts"
+  fi
+}
+
 # NTSync (/dev/ntsync), which Wine and Proton use in Winlator and GameHub.
 # The complete driver landed in Linux 6.14; WildKernels' ntsync_base.patch
 # backports its driver and uapi header. Per GKI line:
