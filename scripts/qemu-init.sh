@@ -7,8 +7,10 @@
 # the serial console. Runs under busybox sh; no Android userspace.
 
 # The kernel has no /dev/console in this ramdisk to give /init, so mount
-# devtmpfs first and point stdio at the console ourselves.
-/bin/busybox mount -t devtmpfs devtmpfs /dev
+# devtmpfs first and point stdio at the console ourselves. Stock 6.12 GKI has
+# no devtmpfs (NovaGKI gets it with DroidSpaces): then make the node by hand.
+/bin/busybox mount -t devtmpfs devtmpfs /dev 2>/dev/null \
+	|| [ -c /dev/console ] || /bin/busybox mknod /dev/console c 5 1
 exec </dev/console >/dev/console 2>&1
 /bin/busybox --install -s /bin
 export PATH=/bin
@@ -128,14 +130,16 @@ if [ -n "$EXPECT_TCP_CC" ]; then
 	fi
 fi
 
-# Device nodes
+# Misc devices: the node, or without devtmpfs the device's sysfs entry
 check_dev() { # name expected node
 	if [ "$2" != 1 ]; then
 		skip "$1" "not in this build"
 	elif [ -c "$3" ]; then
 		pass "$1" "$3"
+	elif [ -e "/sys/class/misc/${3#/dev/}" ]; then
+		pass "$1" "/sys/class/misc/${3#/dev/} (no devtmpfs for $3)"
 	else
-		fail "$1" "$3 missing"
+		fail "$1" "$3 missing (not in /sys/class/misc either)"
 	fi
 }
 check_dev ntsync "$EXPECT_NTSYNC" /dev/ntsync
