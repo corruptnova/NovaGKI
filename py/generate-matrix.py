@@ -46,7 +46,8 @@ BUILD_CONFIGS: Dict[str, List[Dict[str, Any]]] = {
 	]
 }
 
-ALL_KERNEL_VERSIONS: List[str] = ["5.10", "5.15", "6.1", "6.6", "6.12"]
+# GKI lines: a Linux version for the first KMI on it, a KMI name for a later one
+ALL_KERNEL_VERSIONS: List[str] = ["5.10", "5.15", "android14-5.15", "6.1", "6.6", "6.12"]
 
 def get_env_bool(var_name: str, default: bool = False) -> bool:
 	"""Read environment variable as boolean."""

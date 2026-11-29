@@ -14,7 +14,12 @@ ANYKERNEL_REPO="https://github.com/ahmed-alnassif/AK3-GKID"
 
 KERNEL_DEFCONFIG="gki_defconfig"
 
-KERNEL_VERSION="${KERNEL_VERSION:-6.1}"
+# GKI line to build (the workflow's KERNEL_VERSION): a Linux version for the
+# first KMI on it (5.15 is android13-5.15), or a KMI name for a later one on
+# the same Linux version (android14-5.15). See GKI_BRANCH in functions.sh.
+GKI_LINE="${KERNEL_VERSION:-6.1}"
+# Its Linux version (major.minor), for version checks and per-version patches
+KERNEL_VERSION="${GKI_LINE##*-}"
 
 sudo timedatectl set-timezone "$TIMEZONE" || export TZ="$TIMEZONE"
 
@@ -38,10 +43,11 @@ FINASU_REF="${FINASU_REF:-dev}"
 
 source $WORKDIR/functions.sh
 
-IFS='|' read -r KERNEL_REPO KERNEL_BRANCH KERNEL_KMI <<< "$(resolve_kernel_source "$KERNEL_VERSION")"
+IFS='|' read -r KERNEL_REPO KERNEL_BRANCH KERNEL_KMI <<< "$(resolve_kernel_source "$GKI_LINE")"
 
-ANDROID_RELEASE="$(android_release_for_version "$KERNEL_VERSION")"
-echo "KERNEL_VERSION=$KERNEL_VERSION" >> $GITHUB_ENV
+ANDROID_RELEASE="$(android_release_for_version "$GKI_LINE")"
+# Later steps and the release notes tell lines apart by this
+echo "KERNEL_VERSION=$GKI_LINE" >> $GITHUB_ENV
 echo "ANDROID_RELEASE=$ANDROID_RELEASE" >> $GITHUB_ENV
 echo "KERNEL_SOURCE_REPO=$(simplify_gh_url "$KERNEL_REPO")" >> $GITHUB_ENV
 echo "KERNEL_SOURCE_BRANCH=$KERNEL_BRANCH" >> $GITHUB_ENV
@@ -84,18 +90,18 @@ SUSFS_URL="https://gitlab.com/simonpunk/susfs4ksu"
 SUSFS_DIR="$WORKDIR/susfs"
 SUSFS_PATCHES="${SUSFS_DIR}/kernel_patches"
 
-SUSFS_BRANCH="$(resolve_susfs_branch "$KERNEL_VERSION")"
+SUSFS_BRANCH="$(resolve_susfs_branch "$GKI_LINE")"
 SUSFS_PATCH="$SUSFS_BRANCH"
 
 log "Changelog of repos"
 clone_susfs 5
 cd "$SUSFS_DIR"
 git log --pretty=format:"- [%h](https://${SUSFS_URL#https://}/commit/%H) %s" -5 "$SUSFS_BRANCH" \
-> "$RELEASE_DIR/susfs_changelog-${KERNEL_VERSION}.txt"
+> "$RELEASE_DIR/susfs_changelog-${GKI_LINE}.txt"
 cd ..
 
-echo "No changelog generator wired up yet for $KERNEL_VERSION" \
-  > "$RELEASE_DIR/android_kernel-${KERNEL_VERSION}_changelog.txt"
+echo "No changelog generator wired up yet for $GKI_LINE" \
+  > "$RELEASE_DIR/android_kernel-${GKI_LINE}_changelog.txt"
 generate_gh_changelog "maxsteeel/nomount" "master" 5 "$RELEASE_DIR/nomount_changelog.txt"
 generate_gh_changelog "tiann/KernelSU" "main" 5 "$RELEASE_DIR/ksu_changelog.txt"
 generate_gh_changelog "Baka-SU/BakaSU" "main" 5 "$RELEASE_DIR/BakaSU_changelog.txt"
@@ -170,11 +176,11 @@ cleanup_abi_gki_protected_exports
 log "Applying BBRv3 patch"
 # KMI-safe backport for this GKI line: adds BBRv3 as a separate "bbr3" algorithm
 # next to stock BBR and keeps the TCP structures at GKI's layout
-BBR_PATCH="$KERNEL_PATCHES/bbrv3/bbrv3-${KERNEL_VERSION}.patch"
-if [ -f "$BBR_PATCH" ]; then
+if BBR_PATCH="$(line_file "$KERNEL_PATCHES/bbrv3/bbrv3-" ".patch")"; then
+  log "Using $(basename "$BBR_PATCH")"
   apply_patch_file "$BBR_PATCH"
 else
-  warning "No BBRv3 patch for ${KERNEL_VERSION}; building with stock BBR only"
+  warning "No BBRv3 patch for ${GKI_LINE}; building with stock BBR only"
 fi
 
 log "Applying wakelock timeout patch"
@@ -215,8 +221,9 @@ fi
 if { [ "$DROIDSPACES" = "true" ] || [ "$NH" = "true" ]; } && kernel_version_lt "$KERNEL_VERSION" "6.12"; then
   log "Applying DroidSpaces/NetHunter sysvipc patch"
   # Prefer a copy rebased for this GKI line (e.g. 001.GKI-6.6-fix_sysvipc_kabi.patch)
-  SYSVIPC_PATCH="$KERNEL_PATCHES/droidspaces/001.GKI-${KERNEL_VERSION}-fix_sysvipc_kabi.patch"
-  [ -f "$SYSVIPC_PATCH" ] || SYSVIPC_PATCH="$KERNEL_PATCHES/droidspaces/001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch"
+  SYSVIPC_PATCH="$(line_file "$KERNEL_PATCHES/droidspaces/001.GKI-" "-fix_sysvipc_kabi.patch")" \
+    || SYSVIPC_PATCH="$KERNEL_PATCHES/droidspaces/001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch"
+  log "Using $(basename "$SYSVIPC_PATCH")"
   apply_patch_file "$SYSVIPC_PATCH"
   if kernel_version_eq "$KERNEL_VERSION" "5.10"; then
     apply_patch_file "$KERNEL_PATCHES/droidspaces/002.5.10_or_lower_use_android_abi_padding_for_posix_mqueue.patch"
@@ -229,13 +236,14 @@ fi
 if [ "$NH" = "true" ] && [ "$No_DS" = "false" ]; then
   log "Applying NetHunter patches"
   # Prefer a variant rebased for this GKI line, else the generic one
-  NH_PATCH="$KERNEL_PATCHES/nethunter/0001-mac80211-cfg80211-Add-monitor-mode-and-packet-inject-${KERNEL_VERSION}.patch"
-  [ -f "$NH_PATCH" ] || NH_PATCH="$KERNEL_PATCHES/nethunter/0001-mac80211-cfg80211-Add-monitor-mode-and-packet-inject.patch"
+  NH_PATCH="$(line_file "$KERNEL_PATCHES/nethunter/0001-mac80211-cfg80211-Add-monitor-mode-and-packet-inject-" ".patch")" \
+    || NH_PATCH="$KERNEL_PATCHES/nethunter/0001-mac80211-cfg80211-Add-monitor-mode-and-packet-inject.patch"
   log "Using $(basename "$NH_PATCH")"
   apply_patch_file "$NH_PATCH"
   git clone --depth=1 "https://github.com/ahmed-alnassif/rtw88"
   rm -rf "drivers/net/wireless/realtek/rtw88"
   mv rtw88 "drivers/net/wireless/realtek/"
+  adapt_rtw88_to_deflink
 
   if kernel_version_lt "$KERNEL_VERSION" "6.1"; then
     apply_patch_file "$KERNEL_PATCHES/nethunter/0001-wifi-rtw88-rtw8723x-avoid-shared-loop-variable-name-.patch"
@@ -320,7 +328,11 @@ fi
 echo "::endgroup::"
 set +eo pipefail
 
-AK3_ZIP_NAME=${AK3_ZIP_NAME//KVER/$LINUX_VERSION}
+# A later KMI on the same Linux version carries its Android release, e.g.
+# ...-android14-5.15.226.zip next to android13-5.15's ...-5.15.226.zip
+ZIP_KVER="$LINUX_VERSION"
+[ "$GKI_LINE" != "$KERNEL_VERSION" ] && ZIP_KVER="${GKI_LINE%-*}-$LINUX_VERSION"
+AK3_ZIP_NAME=${AK3_ZIP_NAME//KVER/$ZIP_KVER}
 AK3_ZIP_NAME=${AK3_ZIP_NAME//VARIANT/$VARIANT}
 
 log "Applying configs..."
@@ -413,7 +425,7 @@ if [ "${AUTOFDO:-true}" = "true" ]; then
     config --enable CONFIG_AUTOFDO_CLANG
     MAKE_ARGS+=(CLANG_AUTOFDO_PROFILE="$AUTOFDO_PROFILE")
   else
-    log "AutoFDO: no in-tree profile for $KERNEL_VERSION, building without it"
+    log "AutoFDO: no in-tree profile for $GKI_LINE, building without it"
   fi
 fi
 
@@ -612,22 +624,22 @@ set +eo pipefail
 # re-checks the toolchain on every build): say why instead of silently shipping
 # without ashmem and the Rust binder exports
 if grep -q '^CONFIG_RUST=y' "$KSRC/arch/arm64/configs/gki_defconfig" && ! grep -q '^CONFIG_RUST=y' "$OUTDIR/.config"; then
-  echo "::warning::${KERNEL_VERSION}: built without Rust (CONFIG_RUST off): no ashmem, and the Rust binder exports are missing. See 'make rustavailable' in the log"
+  echo "::warning::${GKI_LINE}: built without Rust (CONFIG_RUST off): no ashmem, and the Rust binder exports are missing. See 'make rustavailable' in the log"
   make ${MAKE_ARGS[@]} rustavailable || true
 fi
 
 # Vendor modules with mismatched symbol CRCs are force-loaded (see
 # 0003-kernel-module.c patch), so report which symbols they use changed here
 # instead of finding out on a device. The full list goes into the artifacts.
-KMI_REPORT="$RELEASE_DIR/kmi-report-${KERNEL_VERSION}-${VARIANT}.txt"
+KMI_REPORT="$RELEASE_DIR/kmi-report-${GKI_LINE}-${VARIANT}.txt"
 KMI_SUMMARY="$WORKDIR/kmi-summary.txt"
-# Lines whose KMI matches stock GKI fail the build on a regression (every line
-# since runs 29 and 31); a line left out only warns. Set KMI_STRICT=true or
-# false to override.
-KMI_STRICT_LINES="5.10 5.15 6.1 6.6 6.12"
+# GKI lines (GKI_LINE) whose KMI matches stock GKI fail the build on a
+# regression; a new line stays out (only warns) until a CI run shows it
+# matches. Set KMI_STRICT=true or false to override.
+KMI_STRICT_LINES="5.10 5.15 android14-5.15 6.1 6.6 6.12"
 if [ -z "${KMI_STRICT:-}" ]; then
   case " $KMI_STRICT_LINES " in
-    *" $KERNEL_VERSION "*) KMI_STRICT=true ;;
+    *" $GKI_LINE "*) KMI_STRICT=true ;;
     *) KMI_STRICT=false ;;
   esac
 fi
@@ -647,10 +659,10 @@ if [ $KMI_RC -eq 1 ] && grep -q '^CONFIG_GENDWARFKSYMS=y' "$OUTDIR/.config"; the
 fi
 if [ $KMI_RC -eq 1 ]; then
   if [ "$KMI_STRICT" = "true" ]; then
-    echo "::error::KMI ${KERNEL_VERSION} ${VARIANT}: $(cat "$KMI_SUMMARY"). This line's KMI matched stock GKI, so the build stops (KMI_STRICT=false overrides). Details: $(basename "$KMI_REPORT") in the build artifacts"
+    echo "::error::KMI ${GKI_LINE} ${VARIANT}: $(cat "$KMI_SUMMARY"). This line's KMI matched stock GKI, so the build stops (KMI_STRICT=false overrides). Details: $(basename "$KMI_REPORT") in the build artifacts"
     exit 1
   fi
-  echo "::warning::KMI ${KERNEL_VERSION} ${VARIANT}: $(cat "$KMI_SUMMARY"). Details: $(basename "$KMI_REPORT") in the build artifacts"
+  echo "::warning::KMI ${GKI_LINE} ${VARIANT}: $(cat "$KMI_SUMMARY"). Details: $(basename "$KMI_REPORT") in the build artifacts"
 elif [ $KMI_RC -ne 0 ]; then
   warning "KMI check could not run (see the log above)"
 fi

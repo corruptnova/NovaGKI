@@ -4,7 +4,7 @@ import glob
 import os
 import re
 
-KERNEL_VERSION_ORDER = ["5.10", "5.15", "6.1", "6.6", "6.12"]
+KERNEL_VERSION_ORDER = ["5.10", "5.15", "android14-5.15", "6.1", "6.6", "6.12"]
 
 
 def read_or_default(path, default="*No changelog available*"):
@@ -63,6 +63,11 @@ def variant_zip_name(build):
 	linux_version = build.get("LINUX_VERSION")
 	if not (base_name and release and linux_version):
 		return None
+	# A later KMI on the same Linux version (GKI line android14-5.15) carries its
+	# Android release in the name, as build.sh does
+	line = build.get("KERNEL_VERSION", "")
+	if line.startswith("android"):
+		linux_version = f"{line.split('-')[0]}-{linux_version}"
 	return f"{base_name}-{release}-{linux_version}.zip"
 
 
@@ -195,7 +200,8 @@ def variant_table(all_builds, inputs):
 
 def build_kernel_section(kernel_version, builds, repo, tag, existing_zips, inputs):
 	android_release = builds[0].get("ANDROID_RELEASE", "unknown")
-	label = f"Android{android_release}-{kernel_version}-LTS"
+	# kernel_version is the GKI line: 5.15, or android14-5.15 for a later KMI
+	label = f"Android{android_release}-{kernel_version.split('-')[-1]}-LTS"
 	anchor_title = f"{label} Files"
 
 	representative = next((b for b in builds if b.get("KSU_SUSFS") == "true"), builds[0])

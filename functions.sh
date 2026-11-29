@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 
+# GKI lines, keyed by the line's ID (GKI_LINE in build.sh): the Linux version
+# for the first KMI on it (5.15 is android13-5.15), or the KMI name for a later
+# KMI on the same Linux version (android14-5.15)
 declare -A ANDROID_RELEASE_FOR_KVER=(
   ["5.10"]="12"
   ["5.15"]="13"
+  ["android14-5.15"]="14"
   ["6.1"]="14"
   ["6.6"]="15"
   ["6.12"]="16"
@@ -11,6 +15,7 @@ declare -A ANDROID_RELEASE_FOR_KVER=(
 declare -A GKI_BRANCH=(
   ["5.10"]="android12-5.10"
   ["5.15"]="android13-5.15"
+  ["android14-5.15"]="android14-5.15"
   ["6.1"]="android14-6.1"
   ["6.6"]="android15-6.6"
   ["6.12"]="android16-6.12"
@@ -19,6 +24,7 @@ declare -A GKI_BRANCH=(
 declare -A GKI_AOSP_BRANCH=(
   ["5.10"]="android12-5.10-lts"
   ["5.15"]="android13-5.15-lts"
+  ["android14-5.15"]="android14-5.15-lts"
   ["6.1"]="android14-6.1"  # main branch: the one Google builds GKI releases from; gets Android security fixes first
   ["6.6"]="android15-6.6"  # main branch: same 6.6.144 LTS level as -lts, but gets Android security fixes first
   ["6.12"]="android16-6.12-lts"
@@ -27,6 +33,7 @@ declare -A GKI_AOSP_BRANCH=(
 declare -A GKI_SUSFS_BRANCH=(
   ["5.10"]="gki-android12-5.10"
   ["5.15"]="gki-android13-5.15"
+  ["android14-5.15"]="gki-android14-5.15"
   ["6.1"]="gki-android14-6.1"
   ["6.6"]="gki-android15-6.6"
   ["6.12"]="gki-android16-6.12"
@@ -40,6 +47,19 @@ declare -A GKI_SUSFS_COMMIT=(
 
 android_release_for_version() {
   echo "${ANDROID_RELEASE_FOR_KVER[$1]:-unknown}"
+}
+
+# Per-line file: <prefix><GKI_LINE><suffix> if it exists (e.g. a patch rebased
+# for android14-5.15), else <prefix><KERNEL_VERSION><suffix>
+line_file() {
+  local prefix="$1" suffix="$2" id
+  for id in "${GKI_LINE:-}" "${KERNEL_VERSION:-}"; do
+    if [ -n "$id" ] && [ -f "${prefix}${id}${suffix}" ]; then
+      echo "${prefix}${id}${suffix}"
+      return 0
+    fi
+  done
+  return 1
 }
 
 resolve_kernel_source() {
@@ -250,7 +270,7 @@ resolve_stock_identity() {
       [ -n "$branch" ] || branch=$(sed -n 's/^BRANCH=//p' "$f" | head -n1)
       [ -n "$kmi_gen" ] || kmi_gen=$(sed -n 's/^KMI_GENERATION=//p' "$f" | head -n1)
     done
-    [ -n "$branch" ] || branch="${GKI_BRANCH[$KERNEL_VERSION]:-}"
+    [ -n "$branch" ] || branch="${GKI_BRANCH[${GKI_LINE:-$KERNEL_VERSION}]:-}"
 
     local android_release sha
     android_release=$(echo "$branch" | sed -n 's/^\(android[0-9]\{2,\}\)-.*/\1/p')
@@ -437,26 +457,39 @@ apply_kernel_patches() {
 
     info "Found ${#patches[@]} patches in $patch_dir"
 
-    # Per-GKI-line overrides live in $patch_dir/$KERNEL_VERSION/:
+    # Per-GKI-line overrides live in $patch_dir/$GKI_LINE/ (e.g. android14-5.15),
+    # then $patch_dir/$KERNEL_VERSION/ (e.g. 5.15); the first match wins:
     #   <name>.patch  replaces the generic <name>.patch for this kernel
     #   <name>.skip   skips <name>.patch for this kernel (file holds the reason)
-    local ver_dir="$patch_dir/${KERNEL_VERSION:-none}"
+    local ver_dirs=() dir
+    [[ -n "${GKI_LINE:-}" && "$GKI_LINE" != "${KERNEL_VERSION:-}" ]] && ver_dirs+=("$patch_dir/$GKI_LINE")
+    ver_dirs+=("$patch_dir/${KERNEL_VERSION:-none}")
     local skipped=0
 
     for patch in "${patches[@]}"; do
-        local name base
+        local name base override=""
         name=$(basename "$patch")
         base="${name%.*}"
 
-        if [[ -f "$ver_dir/$base.skip" ]]; then
-            info "Skipping $name on $KERNEL_VERSION: $(head -n1 "$ver_dir/$base.skip")"
+        for dir in "${ver_dirs[@]}"; do
+            if [[ -f "$dir/$base.skip" ]]; then
+                override="$dir/$base.skip"
+                break
+            elif [[ -f "$dir/$name" ]]; then
+                override="$dir/$name"
+                break
+            fi
+        done
+
+        if [[ "$override" == *.skip ]]; then
+            info "Skipping $name on ${GKI_LINE:-$KERNEL_VERSION}: $(head -n1 "$override")"
             skipped=$((skipped + 1))
             continue
         fi
 
-        if [[ -f "$ver_dir/$name" ]]; then
-            info "Using $KERNEL_VERSION variant of $name"
-            patch="$ver_dir/$name"
+        if [[ -n "$override" ]]; then
+            info "Using $(basename "$(dirname "$override")") variant of $name"
+            patch="$override"
         fi
 
         if ! apply_patch_file "$patch"; then
@@ -722,6 +755,27 @@ export_ipc_ns_for_rust_binder() {
     else
         warning "Could not export init_ipc_ns/put_ipc_ns: rust_binder.ko may fail modpost with System V IPC on"
     fi
+}
+
+# The NetHunter rtw88 driver picks mac80211 APIs by Linux version. Linux 5.19
+# moved a station's HT/VHT capabilities, rates and bandwidth into sta->deflink
+# (per-link data for Wi-Fi 7), and android14-5.15 has that backported, so on
+# it the driver's "before 5.19" paths don't compile. Where the kernel has
+# sta->deflink but reports an older version, take the driver's 5.19 paths.
+# Every 5.19 check in the driver is about this one change.
+adapt_rtw88_to_deflink() {
+    local dir="drivers/net/wireless/realtek/rtw88"
+
+    if ! grep -q 'struct ieee80211_link_sta deflink;' include/net/mac80211.h 2>/dev/null \
+        || ! kernel_version_lt "$KERNEL_VERSION" "5.19"; then
+        return 0
+    fi
+
+    sed -i -E \
+        -e 's#LINUX_VERSION_CODE >= KERNEL_VERSION\(5, ?19, ?0\)#1 /* NovaGKI: this kernel has sta->deflink */#' \
+        -e 's#LINUX_VERSION_CODE < KERNEL_VERSION\(5, ?19, ?0\)#0 /* NovaGKI: this kernel has sta->deflink */#' \
+        "$dir"/*.c "$dir"/*.h
+    success "rtw88: using the sta->deflink API backported to this $KERNEL_VERSION kernel ($(grep -l 'NovaGKI: this kernel has sta->deflink' "$dir"/*.c "$dir"/*.h | wc -l) files)"
 }
 
 # Google's prebuilt clang releases (AOSP platform/prebuilts/clang/host/linux-x86),
@@ -1061,7 +1115,7 @@ register_bakasu_susfs_types() {
 
 clone_susfs() {
     DEPTH=${1:-1}
-    local pin="${GKI_SUSFS_COMMIT[$KERNEL_VERSION]:-}"
+    local pin="${GKI_SUSFS_COMMIT[${GKI_LINE:-$KERNEL_VERSION}]:-}"
 
     if [ ! -d "$SUSFS_DIR" ]; then
         if [ -n "$pin" ]; then
@@ -1078,12 +1132,12 @@ clone_susfs() {
     if [ -n "$pin" ]; then
         git -C "$SUSFS_DIR" fetch -q origin "$pin" 2>/dev/null || true
         if ! git -C "$SUSFS_DIR" checkout -q "$pin"; then
-            error "Failed to checkout pinned commit $pin for KERNEL_VERSION=$KERNEL_VERSION on branch $SUSFS_BRANCH"
+            error "Failed to checkout pinned commit $pin for ${GKI_LINE:-$KERNEL_VERSION} on branch $SUSFS_BRANCH"
             exit 1
         fi
-        success "Commit pin $pin applied for KERNEL_VERSION=$KERNEL_VERSION (branch $SUSFS_BRANCH)"
+        success "Commit pin $pin applied for ${GKI_LINE:-$KERNEL_VERSION} (branch $SUSFS_BRANCH)"
     else
-        log "No commit pin configured for KERNEL_VERSION=$KERNEL_VERSION, using branch $SUSFS_BRANCH tip"
+        log "No commit pin configured for ${GKI_LINE:-$KERNEL_VERSION}, using branch $SUSFS_BRANCH tip"
     fi
 
     log "susfs4ksu HEAD is now $(git -C "$SUSFS_DIR" rev-parse HEAD)"
