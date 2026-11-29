@@ -684,6 +684,24 @@ sed -i \
   -e "/t\.me\/ahmed_alnassif_tg/d" \
   $WORKDIR/anykernel/anykernel.sh
 
+# The installer only checks the Linux version, which lets an android13-5.15 zip
+# onto an android14-5.15 phone. Also check the KMI's Android number, from the
+# running kernel's release (ak3/kmi-check.sh, after the Linux version check).
+ZIP_KMI="${KERNEL_KMI%%-*}"
+if [[ "$ZIP_KMI" =~ ^android[0-9]+$ ]]; then
+  sed "s/@ZIP_KMI@/$ZIP_KMI/" "$WORKDIR/ak3/kmi-check.sh" > "$WORKDIR/ak3-kmi-check.sh"
+  sed -i '/^\[\[ "\$kernel_version" == "\$supported_kernel" \]\] && kernel_supported=true$/r '"$WORKDIR/ak3-kmi-check.sh" \
+    "$WORKDIR/anykernel/anykernel.sh"
+  rm -f "$WORKDIR/ak3-kmi-check.sh"
+  if ! grep -q "^supported_kmi=\"$ZIP_KMI\"$" "$WORKDIR/anykernel/anykernel.sh"; then
+    error "Couldn't add the KMI check to AnyKernel3's anykernel.sh (has its kernel version check changed?)"
+    exit 1
+  fi
+  success "Installer checks the KMI: $ZIP_KMI-$KERNEL_VERSION"
+else
+  warning "No KMI for $GKI_LINE ('$KERNEL_KMI'): the installer only checks the Linux version"
+fi
+
 cd anykernel
 log "Zipping anykernel"
 if [ ! -f "$KERNEL_IMAGE" ];then
