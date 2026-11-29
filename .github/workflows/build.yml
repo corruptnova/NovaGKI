@@ -129,7 +129,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
-      release: ${{ steps.release-tag.outputs.release }}
+      release: ${{ steps.release-name.outputs.release }}
+      hold: ${{ steps.release-name.outputs.hold }}
 
     steps:
       - name: Checkout source
@@ -137,15 +138,15 @@ jobs:
         with:
           fetch-depth: 1
 
-      # The release at the end goes on the commit being built. GitHub refuses to
-      # let this workflow's token create a release whose tag would be new on a
-      # commit that changes a workflow file and that no branch or tag points
-      # at any more (it needs the workflows permission, which the token can't
-      # have). That happens when something is merged into the branch during
-      # the build. So tag the commit now, while it's still the branch's
-      # latest, and the release only has to use the tag.
-      - name: Name the release and tag the commit being built
-        id: release-tag
+      # The release at the end goes on the commit being built. GitHub refuses
+      # to let this workflow's token release a commit that changes a workflow
+      # file unless a branch points at it (a tag isn't enough); otherwise it
+      # needs the workflows permission, which the token can't have. Merging
+      # into the branch during a build moves the branch off that commit. So
+      # point a temporary branch at the commit now, while it's still the
+      # branch's latest; the release job deletes it once the release is out.
+      - name: Name the release and keep a branch on the commit being built
+        id: release-name
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -159,21 +160,24 @@ jobs:
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "Release: $release"
           if [ "$TODO" = defconfig ]; then
-            echo "defconfig runs don't release, so no tag"
+            echo "defconfig runs don't release, so no branch"
             exit 0
           fi
 
-          tagged=$(gh api "repos/$REPO/git/ref/tags/$release" --jq .object.sha 2>/dev/null || true)
-          if [ "$tagged" = "$GITHUB_SHA" ]; then
-            echo "$release already tags $GITHUB_SHA"
-          elif [ -n "$tagged" ]; then
-            echo "::error::Tag $release already exists on $tagged, not on the commit being built ($GITHUB_SHA). Delete it, then run the build again"
-            exit 1
-          elif gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$release" -f sha="$GITHUB_SHA" >/dev/null; then
-            echo "Tagged $GITHUB_SHA as $release"
+          hold="ci/release-$release"
+          held=$(gh api "repos/$REPO/git/ref/heads/$hold" --jq .object.sha 2>/dev/null || true)
+          if [ "$held" = "$GITHUB_SHA" ]; then
+            echo "$hold already points at $GITHUB_SHA"
+          elif [ -n "$held" ]; then
+            echo "::warning::$hold points at $held, not at the commit being built ($GITHUB_SHA); the release fails if ${GITHUB_REF_NAME} moves on during the build"
+            exit 0
+          elif gh api -X POST "repos/$REPO/git/refs" -f ref="refs/heads/$hold" -f sha="$GITHUB_SHA" >/dev/null; then
+            echo "Created $hold at $GITHUB_SHA, until the release is out"
           else
-            echo "::warning::Couldn't tag $GITHUB_SHA as $release now; the release will try at the end, which fails if ${GITHUB_REF_NAME} moves on meanwhile"
+            echo "::warning::Couldn't create $hold at $GITHUB_SHA; the release fails if ${GITHUB_REF_NAME} moves on during the build"
+            exit 0
           fi
+          echo "hold=$hold" >> "$GITHUB_OUTPUT"
 
       - name: Generate build matrix
         id: set-matrix
@@ -392,7 +396,7 @@ jobs:
             downloaded-artifacts/*.zip
 
   release:
-    needs: build
+    needs: [prepare, build]
     if: always() && github.event.inputs.TODO != 'defconfig'
     runs-on: ubuntu-latest
     steps:
@@ -429,9 +433,9 @@ jobs:
         uses: softprops/action-gh-release@v3.0.2
         with:
           name: ${{ env.RELEASE_NAME }}
-          # The prepare job tagged the commit that was built (see there). If it
-          # couldn't, the tag is made now on that commit, not the branch's latest
           tag_name: ${{ env.RELEASE }}
+          # The commit that was built, not the branch's latest. The prepare
+          # job's temporary branch lets GitHub accept it (see there)
           target_commitish: ${{ github.sha }}
           prerelease: ${{ inputs.PRERELEASE }}
           make_latest: ${{ inputs.PRERELEASE && 'false' || 'true' }}
@@ -440,4 +444,19 @@ jobs:
             release-artifacts/checksums.txt
             release-artifacts/checksums-md5.txt
           body_path: release_body.md
+
+      # Only once the release is out: if it failed, "Re-run failed jobs" still
+      # needs the branch
+      - name: Delete the temporary branch
+        if: needs.prepare.outputs.hold != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HOLD: ${{ needs.prepare.outputs.hold }}
+        run: |
+          if gh api -X DELETE "repos/$REPO/git/refs/heads/$HOLD"; then
+            echo "Deleted $HOLD"
+          else
+            echo "::warning::Couldn't delete $HOLD; the cleanup workflow deletes it"
+          fi
 
