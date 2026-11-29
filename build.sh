@@ -23,7 +23,9 @@ KERNEL_VERSION="${GKI_LINE##*-}"
 
 sudo timedatectl set-timezone "$TIMEZONE" || export TZ="$TIMEZONE"
 
-RELEASE="$(date +v%y.%m.%d)${RUN_NUM}"
+# The workflow names the release once per run (its prepare job), so every job
+# uses the same name; on its own, build.sh names it from today's date
+RELEASE="${RELEASE:-$(date +v%y.%m.%d)${RUN_NUM}}"
 
 mkdir -p $RELEASE_DIR
 

@@ -159,7 +159,7 @@ To make it permanent, put the command in a script in `/data/adb/service.d/`.
 
 ## Building
 
-Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** ([`.github/workflows/build.yml`](.github/workflows/build.yml)) and click **Run workflow**. Every `kernel` run publishes a release with all the lines it built: a pre-release by default, or a full release marked Latest with `PRERELEASE` off. Jobs run two at a time, so an `All` run (12 jobs) takes about six times as long as a single line.
+Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** ([`.github/workflows/build.yml`](.github/workflows/build.yml)) and click **Run workflow**. Every `kernel` run publishes a release with all the lines it built: a pre-release by default, or a full release marked Latest with `PRERELEASE` off. A run tags the commit it builds (`vYY.MM.DD-rN`) as soon as it starts and releases on that tag at the end, so merging into the branch during a build doesn't stop the release. Jobs run two at a time, so an `All` run (12 jobs) takes about six times as long as a single line.
 
 | Input | Default | What it does |
 |---|---|---|
@@ -179,7 +179,7 @@ Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** (
 | `BOOT_TEST` | `strict` | Boots each kernel in QEMU and checks its features. `strict` fails the build and leaves that kernel out of the release, `warn` only reports a failure, `off` skips it |
 
 To clear out test builds, run **Clean up pre-releases and old caches** ([`.github/workflows/delete-prereleases.yml`](.github/workflows/delete-prereleases.yml)). It only lists what it would delete unless `DRY_RUN` is off:
-- **`PRERELEASES`:** every `vYY.MM.DD-rN` pre-release and its tag, never full releases.
+- **`PRERELEASES`:** every `vYY.MM.DD-rN` pre-release and its tag, never full releases. Also `vYY.MM.DD-rN` tags with no release, left by builds that failed or were cancelled before releasing, except those of builds still running.
 - **`CCACHE`:** the compiler caches on the `ci-ccache-store` release for build variants the builder no longer builds. It works out the current variants from the builder's own build matrix, so their caches stay.
 
 `build.sh` also reads these environment variables:
