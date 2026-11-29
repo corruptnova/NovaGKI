@@ -243,6 +243,7 @@ if [ "$NH" = "true" ] && [ "$No_DS" = "false" ]; then
   git clone --depth=1 "https://github.com/ahmed-alnassif/rtw88"
   rm -rf "drivers/net/wireless/realtek/rtw88"
   mv rtw88 "drivers/net/wireless/realtek/"
+  adapt_rtw88_to_deflink
 
   if kernel_version_lt "$KERNEL_VERSION" "6.1"; then
     apply_patch_file "$KERNEL_PATCHES/nethunter/0001-wifi-rtw88-rtw8723x-avoid-shared-loop-variable-name-.patch"

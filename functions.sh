@@ -757,6 +757,27 @@ export_ipc_ns_for_rust_binder() {
     fi
 }
 
+# The NetHunter rtw88 driver picks mac80211 APIs by Linux version. Linux 5.19
+# moved a station's HT/VHT capabilities, rates and bandwidth into sta->deflink
+# (per-link data for Wi-Fi 7), and android14-5.15 has that backported, so on
+# it the driver's "before 5.19" paths don't compile. Where the kernel has
+# sta->deflink but reports an older version, take the driver's 5.19 paths.
+# Every 5.19 check in the driver is about this one change.
+adapt_rtw88_to_deflink() {
+    local dir="drivers/net/wireless/realtek/rtw88"
+
+    if ! grep -q 'struct ieee80211_link_sta deflink;' include/net/mac80211.h 2>/dev/null \
+        || ! kernel_version_lt "$KERNEL_VERSION" "5.19"; then
+        return 0
+    fi
+
+    sed -i -E \
+        -e 's#LINUX_VERSION_CODE >= KERNEL_VERSION\(5, ?19, ?0\)#1 /* NovaGKI: this kernel has sta->deflink */#' \
+        -e 's#LINUX_VERSION_CODE < KERNEL_VERSION\(5, ?19, ?0\)#0 /* NovaGKI: this kernel has sta->deflink */#' \
+        "$dir"/*.c "$dir"/*.h
+    success "rtw88: using the sta->deflink API backported to this $KERNEL_VERSION kernel ($(grep -l 'NovaGKI: this kernel has sta->deflink' "$dir"/*.c "$dir"/*.h | wc -l) files)"
+}
+
 # Google's prebuilt clang releases (AOSP platform/prebuilts/clang/host/linux-x86),
 # pinned to a commit so versions later pruned from the branch stay downloadable
 GKI_CLANG_REPO="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86"
