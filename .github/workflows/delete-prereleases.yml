@@ -47,19 +47,24 @@ jobs:
             fi
           done
 
-          # The builder keeps a ci/release-vYY.MM.DD-rN branch on the commit
-          # it builds until the release is out, so a run whose release failed
-          # leaves one. Its release can be re-run while the run's build
-          # artifacts last (a day), so keep the branches of runs still going
-          # or finished within the last day, and delete the rest
+          # The builder keeps a ci/release-vYY.MM.DD-rN-runM branch (run M,
+          # release rN) on the commit it builds until the release is out, so a
+          # run whose release failed leaves one. Its release can be re-run
+          # while the run's build artifacts last (a day), so keep the branches
+          # of runs still going or finished within the last day, and delete
+          # the rest. Older ones, ci/release-vYY.MM.DD-rN, were named when N
+          # was the run's number.
           recent=$(gh run list --repo "$REPO" --workflow build.yml --limit 100 \
             --json number,status,updatedAt \
             --jq '.[] | select(.status != "completed" or (now - (.updatedAt | fromdateiso8601)) < 86400) | .number')
           branches=$(gh api --paginate "repos/$REPO/git/matching-refs/heads/ci/release-v" --jq '.[].ref' \
-            | sed 's#^refs/heads/##' | grep -E '^ci/release-v[0-9]{2}\.[0-9]{2}\.[0-9]{2}-r[0-9]+$' || true)
+            | sed 's#^refs/heads/##' | grep -E '^ci/release-v[0-9]{2}\.[0-9]{2}\.[0-9]{2}-r[0-9]+(-run[0-9]+)?$' || true)
           count=0
           for branch in $branches; do
-            run="${branch##*-r}"
+            case "$branch" in
+              *-run*) run="${branch##*-run}" ;;
+              *) run="${branch##*-r}" ;;
+            esac
             grep -qxF "$run" <<<"$recent" && { echo "Keeping $branch: run $run is still going or finished within a day"; continue; }
             count=$((count + 1))
             if [ "$DRY_RUN" = "true" ]; then
