@@ -219,13 +219,15 @@ jobs:
       - name: Generate build matrix
         id: set-matrix
         env:
-          # CI builds BakaSU + SUSFS and FinaSU + SUSFS for the selected GKI line(s).
+          # CI builds BakaSU + SUSFS, FinaSU + SUSFS and SukiSU Nova + SUSFS for
+          # the selected GKI line(s).
           KERNEL_VERSION: ${{ github.event.inputs.KERNEL_VERSION }}
           BUILD_VANILLA: "false"
           BUILD_KSU: "false"
           BUILD_KSU_SUSFS: "true"
           BUILD_FSU_SUSFS: "true"
-          VARIANTS: "BSU+SUSFS,FSU+SUSFS"
+          BUILD_SSU_SUSFS: "true"
+          VARIANTS: "BSU+SUSFS,FSU+SUSFS,SSU+SUSFS"
         run: |
           python3 py/generate-matrix.py >> "$GITHUB_OUTPUT"
 

@@ -351,6 +351,45 @@ install_ksu() {
   curl -LSs "$URL" | bash -s "$REF"
 }
 
+# SukiSU Nova's up-to-date source is only on its self-hosted server (port
+# 20004); the GitHub copy is well out of date, so there's no fallback to it: a
+# build that can't reach the server fails. Its `builtin` branch carries the
+# KernelSU side of SUSFS, its `main` branch none.
+SUKISU_NOVA_URL="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
+SUKISU_NOVA_WEB="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
+
+clone_sukisu_nova() {
+  rm -rf "$2"
+  git clone -q "$1" "$2"
+}
+
+# Does what SukiSU Nova's kernel/setup.sh does, which isn't used: it clones a
+# URL that doesn't work (.../src/branch/builtin-new). The clone is a full one:
+# its Kbuild works the version out from main's commit count, and would fetch
+# the history itself during make from a shallow clone.
+install_sukisu_nova() {
+  local ref="$1" dir="$PWD/KernelSU" drivers="$PWD/drivers" commit
+
+  log "Installing SukiSU Nova from $SUKISU_NOVA_URL | $ref"
+  if ! retry clone_sukisu_nova "$SUKISU_NOVA_URL" "$dir"; then
+    error "Couldn't clone SukiSU Nova from $SUKISU_NOVA_URL (its GitHub copy is out of date, so there's no fallback)"
+    return 1
+  fi
+  if ! git -C "$dir" checkout -q "$ref"; then
+    error "SukiSU Nova has no branch, tag or commit '$ref'"
+    return 1
+  fi
+  commit="$(git -C "$dir" rev-parse HEAD)"
+
+  ln -sf "$(realpath --relative-to="$drivers" "$dir/kernel")" "$drivers/kernelsu"
+  grep -q "kernelsu" "$drivers/Makefile" || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$drivers/Makefile"
+  grep -q 'source "drivers/kernelsu/Kconfig"' "$drivers/Kconfig" ||
+    sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' "$drivers/Kconfig"
+
+  git -C "$dir" log -5 --format="- [%h]($SUKISU_NOVA_WEB/commit/%H) %s" > "$RELEASE_DIR/SukiSU-Nova_changelog.txt"
+  success "SukiSU Nova $(git -C "$dir" describe --tags --always 2>/dev/null) ($ref) at $commit"
+}
+
 # FinaSU's Kbuild defaults to stock KernelSU's manager signature, so the
 # FinaSU manager would report the driver as unavailable. Read the signing
 # certificate of the latest FinaSU release APK and export it as

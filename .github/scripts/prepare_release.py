@@ -85,8 +85,11 @@ def display_variant_name(build):
 ROOT_NAMES = {
 	"FSU": "FinaSU",
 	"BSU": "BakaSU",
+	"SSU": "SukiSU Nova",
 	"KSU": "KernelSU",
 }
+
+SUKISU_NOVA_WEB = "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
 
 LTO_NAMES = {"fullLTO": "Full", "thinLTO": "Thin", "noneLTO": "None"}
 
@@ -175,7 +178,7 @@ def variant_summary(traits):
 
 
 def variant_table(all_builds, inputs):
-	"""Markdown table of the variants actually in this release, plus whether any is Compat/FinaSU."""
+	"""Markdown table of the variants actually in this release, plus whether any is Compat/FinaSU/SukiSU Nova."""
 	yes_no = lambda v: "✅" if v else "❌"
 	by_variant = {}
 	for b in all_builds:
@@ -195,7 +198,8 @@ def variant_table(all_builds, inputs):
 		lines.append(f"| {name} | {root} | {yes_no(t['susfs'])} | {t['lto']} | {yes_no(t['compat'])} | {yes_no(t['ds_nh'])} |")
 	has_compat = any(t["compat"] for t in rows.values())
 	has_finasu = any(t["root"] == "FinaSU" for t in rows.values())
-	return "\n".join(lines), has_compat, has_finasu
+	has_sukisu = any(t["root"] == "SukiSU Nova" for t in rows.values())
+	return "\n".join(lines), has_compat, has_finasu, has_sukisu
 
 
 def build_kernel_section(kernel_version, builds, repo, tag, existing_zips, inputs):
@@ -286,13 +290,18 @@ def build_release_body():
 		toc_entries.append(f"- [{label}](#{slugify(label)})")
 		sections.append(section)
 
-	table_block, has_compat, has_finasu = variant_table(all_builds, inputs)
+	table_block, has_compat, has_finasu, has_sukisu = variant_table(all_builds, inputs)
 	finasu_note = (
 		"**FinaSU builds** need the [FinaSU manager](https://github.com/LyraVoid/FinaSU/releases), "
 		"have no KPM, and use FinaSU's own NoMount instead of the built-in one.\n\n"
 		if has_finasu
 		else ""
 	)
+	if has_sukisu:
+		finasu_note += (
+			f"**SukiSU Nova builds** need the official [SukiSU Nova manager]({SUKISU_NOVA_WEB}/releases) "
+			"(the kernel rejects other builds of it), and have KPM.\n\n"
+		)
 	if has_compat:
 		pick_advice = "**Not sure? Use a `Compat` variant first**: it fixes most boot issues."
 		bootloop_advice = "Flash a **Compat** variant first."
@@ -310,8 +319,9 @@ def build_release_body():
 	notes = [f"- **Bootloop?** {bootloop_advice}"]
 	if has_susfs:
 		susfs_tools = "[ReSuSFS](https://github.com/ahmed-alnassif/ReSuSFS)"
-		if has_finasu:
-			susfs_tools += " or FinaSU's own SuSFS page (FinaSU builds), but not both"
+		own = [name for name, present in (("FinaSU", has_finasu), ("SukiSU Nova", has_sukisu)) if present]
+		if own:
+			susfs_tools += f" or the manager's own SuSFS page ({' and '.join(own)} builds), but not both"
 		notes.append(f"- **SuSFS settings:** manage them with {susfs_tools}.")
 	notes.append(f"- **Found a bug?** Check existing [Issues](https://github.com/{repo}/issues), then open one with logs.")
 	notes_block = "\n".join(f"> {n}" for n in notes)
@@ -319,9 +329,10 @@ def build_release_body():
 	changelog_sources = [
 		("FinaSU", "FinaSU" in roots, "FinaSU_changelog.txt", "https://github.com/LyraVoid/FinaSU/commits/dev"),
 		("BakaSU", "BakaSU" in roots, "BakaSU_changelog.txt", "https://github.com/Baka-SU/BakaSU/commits/main"),
+		("SukiSU Nova", "SukiSU Nova" in roots, "SukiSU-Nova_changelog.txt", f"{SUKISU_NOVA_WEB}/commits/branch/builtin"),
 		("KernelSU", "KernelSU" in roots, "ksu_changelog.txt", "https://github.com/tiann/KernelSU/commits/main"),
-		# Only BakaSU/KernelSU builds carry the built-in NoMount; FinaSU loads its own
-		("NoMount", inputs["nm"] == "true" and bool(roots & {"BakaSU", "KernelSU"}),
+		# FinaSU loads its own NoMount; the other roots carry the built-in one
+		("NoMount", inputs["nm"] == "true" and bool(roots & {"BakaSU", "SukiSU Nova", "KernelSU"}),
 		 "nomount_changelog.txt", "https://github.com/maxsteeel/nomount/commits/master"),
 	]
 	changelogs = "\n\n---\n".join(
