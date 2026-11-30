@@ -363,6 +363,33 @@ clone_sukisu_nova() {
   git clone -q "$1" "$2"
 }
 
+# SukiSU Nova (since a73ac1b, 28 Nov 2026) picks avc_has_perm()'s
+# signature from whether security.h mentions "struct selinux_state", but GKI
+# 6.6 and 6.12 still declare the struct and have the 6.4+ signature without
+# it: the build fails with "too many arguments to function call, expected 5,
+# have 6" (supercall/perm.c). Its own comment says the state argument ran
+# from 4.17 to 6.4, and its other uses of the flag pair it with < 6.4: do the
+# same here. Only the exact upstream lines are changed, so once SukiSU Nova
+# fixes this, nothing is.
+fix_sukisu_nova_avc_has_perm() {
+  local util="$1/kernel/include/util.h"
+  local old='#if defined(KSU_COMPAT_HAS_SELINUX_STATE)'
+  local next='#define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)'
+
+  [ -f "$util" ] || return 0
+  if [ "$(grep -A1 -xF "$old" "$util" | tail -n 1)" != "$next" ]; then
+    log "SukiSU Nova: avc_has_perm() signature check left as it is"
+    return 0
+  fi
+  sed -i "/^#if defined(KSU_COMPAT_HAS_SELINUX_STATE)\$/{N;s/^\(#if defined(KSU_COMPAT_HAS_SELINUX_STATE)\)\(\n#define ksu_avc_has_perm_compat\)/\1 \&\& LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0)\2/}" "$util"
+  if grep -qxF "$old && LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0)" "$util"; then
+    success "SukiSU Nova: avc_has_perm() takes selinux_state only before 6.4"
+  else
+    error "SukiSU Nova: couldn't fix the avc_has_perm() signature check in $util"
+    return 1
+  fi
+}
+
 # Does what SukiSU Nova's kernel/setup.sh does, which isn't used: it clones a
 # URL that doesn't work (.../src/branch/builtin-new). The clone is a full one:
 # its Kbuild works the version out from main's commit count, and would fetch
@@ -380,6 +407,7 @@ install_sukisu_nova() {
     return 1
   fi
   commit="$(git -C "$dir" rev-parse HEAD)"
+  fix_sukisu_nova_avc_has_perm "$dir" || return 1
 
   ln -sf "$(realpath --relative-to="$drivers" "$dir/kernel")" "$drivers/kernelsu"
   grep -q "kernelsu" "$drivers/Makefile" || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$drivers/Makefile"
