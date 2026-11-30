@@ -182,6 +182,8 @@ To clear out test builds, run **Clean up pre-releases and old caches** ([`.githu
 - **`PRERELEASES`:** every `vYY.MM.DD-rN` pre-release and its tag, never full releases. Also builds' leftover `ci/release-*` branches (a build whose release failed leaves one), except those of builds still running or finished within the last day, whose release can still be re-run.
 - **`CCACHE`:** the compiler caches on the `ci-ccache-store` release for build variants the builder no longer builds. It works out the current variants from the builder's own build matrix, so their caches stay.
 
+To check that GitHub's runners can reach a source on another server, and get a copy of its current code, run **Fetch a source repository** ([`.github/workflows/fetch-source.yml`](.github/workflows/fetch-source.yml)) with the repository's URL (by default SukiSU Nova's self-hosted one) and, optionally, a branch, tag or commit. The run's summary says whether it got through, and its artifact holds the source with its last 100 commits and every branch and tag, for 7 days.
+
 `build.sh` also reads these environment variables:
 
 | Variable | What it does |

@@ -1,0 +1,89 @@
+name: Fetch a source repository
+permissions:
+  contents: read
+
+# Some sources a build could use are on servers that not every network can
+# reach, such as SukiSU Nova's (a self-hosted server on port 20004, whose
+# GitHub copy is well out of date). This checks that GitHub's runners can
+# reach one, and uploads its current source as an artifact, so it can be read
+# and reviewed from places that can't reach the server.
+on:
+  workflow_dispatch:
+    inputs:
+      URL:
+        description: "Git repository to fetch (https://)"
+        type: string
+        default: "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
+      REF:
+        description: "Branch, tag or commit to fetch (empty: the repository's default branch)"
+        type: string
+        default: ""
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Reach the repository
+        env:
+          URL: ${{ inputs.URL }}
+        run: |
+          set -euo pipefail
+          case "$URL" in
+            https://*) ;;
+            *) echo "::error::Only https:// URLs are fetched"; exit 1 ;;
+          esac
+          mkdir -p out
+          start=$(date +%s)
+          if ! timeout 120 git ls-remote "$URL" > out/refs.txt; then
+            echo "::error::This runner couldn't reach $URL"
+            echo "**Couldn't reach** \`$URL\` from a GitHub runner." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          took=$(( $(date +%s) - start ))
+          echo "Reached $URL in ${took}s: $(grep -c . out/refs.txt) refs"
+          echo "Branches:"
+          awk '$2 ~ /^refs\/heads\// { sub(/^refs\/heads\//, "", $2); print "  " $2 }' out/refs.txt | head -n 20
+          echo "Latest tags:"
+          awk '$2 ~ /^refs\/tags\// && $2 !~ /\^\{\}$/ { sub(/^refs\/tags\//, "", $2); print $2 }' out/refs.txt | sort -V | tail -n 5 | sed 's/^/  /'
+          echo "**Reached** \`$URL\` from a GitHub runner in ${took}s." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fetch and pack the source
+        env:
+          URL: ${{ inputs.URL }}
+          REF: ${{ inputs.REF }}
+        run: |
+          set -euo pipefail
+          git init -q src
+          git -C src remote add origin "$URL"
+          # The last 100 commits are enough for the log; HEAD is the remote's
+          # default branch
+          timeout 600 git -C src fetch -q --depth 100 origin "${REF:-HEAD}"
+          git -C src -c advice.detachedHead=false checkout -q FETCH_HEAD
+          commit=$(git -C src rev-parse HEAD)
+          {
+            echo "url: $URL"
+            echo "ref: ${REF:-(default branch)}"
+            echo "commit: $commit"
+            echo "date: $(git -C src log -1 --format=%cI)"
+            echo "fetched: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } > out/source.txt
+          git -C src log -n 100 --format='%h %cs %an: %s' > out/log.txt
+          # Tracked files only; submodules aren't included
+          git -C src archive --format=tar.gz --prefix=source/ -o "$PWD/out/source.tar.gz" HEAD
+          cat out/source.txt
+          echo "Latest commits:"
+          head -n 10 out/log.txt | sed 's/^/  /'
+          echo "Source archive: $(du -h out/source.tar.gz | cut -f1)"
+          {
+            echo ""
+            echo "Commit \`$commit\` ($(git -C src log -1 --format='%cs: %s'))."
+            echo "The source is in this run's \`source-${GITHUB_RUN_NUMBER}\` artifact: \`source.tar.gz\`, with \`source.txt\` (what was fetched), \`log.txt\` (the last 100 commits) and \`refs.txt\` (every branch and tag)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the source
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: source-${{ github.run_number }}
+          path: out/
+          retention-days: 7
