@@ -390,6 +390,28 @@ fix_sukisu_nova_avc_has_perm() {
   fi
 }
 
+# SukiSU Nova builds all of its code as one object with -g0 (no debug info, so
+# its types stay out of DWARF and BTF), and that object always exports its
+# KPM helpers (KSU_CAN_USE_KPM is defined on 3.10+, whatever CONFIG_KPM is).
+# 6.12+ version exported symbols from DWARF (gendwarfksyms), which fails on an
+# object without it: "dwarf_get_units failed: no debugging information?".
+# Skip gendwarfksyms for that object, as the kernel does for its own exports
+# that can't be versioned (rust/Makefile): its four exports aren't in GKI's
+# KMI, and the module loader accepts an export without a version.
+fix_sukisu_nova_gendwarfksyms() {
+  local kbuild="$1/kernel/Kbuild"
+
+  [ -d scripts/gendwarfksyms ] || return 0
+  [ -f "$kbuild" ] || return 0
+  grep -q 'skip_gendwarfksyms' "$kbuild" && return 0
+  cat >> "$kbuild" <<'EOF'
+
+# NovaGKI: this object is built with -g0, and gendwarfksyms needs DWARF
+$(obj)/core/init.o: private skip_gendwarfksyms = 1
+EOF
+  success "SukiSU Nova: its object's exports aren't versioned from DWARF (built with -g0)"
+}
+
 # Does what SukiSU Nova's kernel/setup.sh does, which isn't used: it clones a
 # URL that doesn't work (.../src/branch/builtin-new). The clone is a full one:
 # its Kbuild works the version out from main's commit count, and would fetch
@@ -408,6 +430,7 @@ install_sukisu_nova() {
   fi
   commit="$(git -C "$dir" rev-parse HEAD)"
   fix_sukisu_nova_avc_has_perm "$dir" || return 1
+  fix_sukisu_nova_gendwarfksyms "$dir"
 
   ln -sf "$(realpath --relative-to="$drivers" "$dir/kernel")" "$drivers/kernelsu"
   grep -q "kernelsu" "$drivers/Makefile" || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$drivers/Makefile"
