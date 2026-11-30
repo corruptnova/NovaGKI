@@ -40,7 +40,7 @@ Each release has one zip per variant for each kernel line, named `NovaGKI-<varia
 
 Both include SuSFS v2.4.0, Baseband Guard, NTSync, BBRv3 and the hardening and hiding changes below. Neither has KPM.
 
-Releases are named `vYY.MM.DD-rN` on the [Releases](../../releases) page. Tested builds are full releases (the one marked Latest); test builds are pre-releases.
+Releases are named `vYY.MM.DD-rN` on the [Releases](../../releases) page. Tested builds are full releases (the one marked Latest); test builds are pre-releases. `N` counts up from the highest release there is, so it only skips the numbers of pre-releases that were deleted.
 
 ## Installing
 
@@ -159,7 +159,7 @@ To make it permanent, put the command in a script in `/data/adb/service.d/`.
 
 ## Building
 
-Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** ([`.github/workflows/build.yml`](.github/workflows/build.yml)) and click **Run workflow**. Every `kernel` run publishes a release with all the lines it built: a pre-release by default, or a full release marked Latest with `PRERELEASE` off. The release goes on the commit that was built. GitHub only lets the workflow release a commit that changes a workflow file while a branch points at it, so a run keeps a temporary `ci/release-vYY.MM.DD-rN` branch on that commit from its start until the release is out. That way merging into the branch during a build doesn't stop the release. Jobs run two at a time, so an `All` run (12 jobs) takes about six times as long as a single line.
+Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** ([`.github/workflows/build.yml`](.github/workflows/build.yml)) and click **Run workflow**. Every `kernel` run publishes a release with all the lines it built: a pre-release by default, or a full release marked Latest with `PRERELEASE` off. Its number is one more than the highest release, so failed runs and deleted pre-releases don't use numbers up; a pre-release that's kept keeps its number, so it can be made a full release as it is. The release goes on the commit that was built. GitHub only lets the workflow release a commit that changes a workflow file while a branch points at it, so a run keeps a temporary `ci/release-vYY.MM.DD-rN-runM` branch on that commit from its start until the release is out; it also reserves the number while the run builds. That way merging into the branch during a build doesn't stop the release. Jobs run two at a time, so an `All` run (12 jobs) takes about six times as long as a single line.
 
 | Input | Default | What it does |
 |---|---|---|

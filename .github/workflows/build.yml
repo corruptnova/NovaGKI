@@ -127,9 +127,14 @@ jobs:
 
   prepare:
     runs-on: ubuntu-latest
+    # Runs that start together would take the same release number: let them
+    # take one at a time
+    concurrency:
+      group: ${{ github.workflow }}-release-number
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
       release: ${{ steps.release-name.outputs.release }}
+      number: ${{ steps.release-name.outputs.number }}
       hold: ${{ steps.release-name.outputs.hold }}
 
     steps:
@@ -138,6 +143,12 @@ jobs:
         with:
           fetch-depth: 1
 
+      # Releases are vYY.MM.DD-rN, and the kernel's own name carries -rN too.
+      # N is one more than the highest release that exists (or is being
+      # built), so runs that fail and pre-releases that are deleted don't use
+      # numbers up; a pre-release that's kept, and maybe made a full release
+      # later, keeps its number.
+      #
       # The release at the end goes on the commit being built. GitHub refuses
       # to let this workflow's token release a commit that changes a workflow
       # file unless a branch points at it (a tag isn't enough); otherwise it
@@ -145,6 +156,8 @@ jobs:
       # into the branch during a build moves the branch off that commit. So
       # point a temporary branch at the commit now, while it's still the
       # branch's latest; the release job deletes it once the release is out.
+      # Its name, ci/release-vYY.MM.DD-rN-runM, also holds the number for
+      # later runs, and for this run if all of it is run again.
       - name: Name the release and keep a branch on the commit being built
         id: release-name
         env:
@@ -154,27 +167,47 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          # build.sh names releases this way, in UTC; the build jobs use this
-          # name, so a run that goes past midnight keeps one name
-          release="$(TZ=UTC date +v%y.%m.%d)-r${RUN_NUMBER}"
+          # gh prints GitHub's error response on stdout too, so only keep what
+          # it prints when it succeeds
+          listed=1
+          if ! tags=$(gh api --paginate "repos/$REPO/git/matching-refs/tags/v" --jq '.[].ref'); then
+            tags=""; listed=0
+          fi
+          if ! branches=$(gh api --paginate "repos/$REPO/git/matching-refs/heads/ci/release-v" --jq '.[] | "\(.ref) \(.object.sha)"'); then
+            branches=""; listed=0
+          fi
+
+          # This run's branch from an earlier attempt (all of it run again)
+          mine=$(grep -E "^refs/heads/ci/release-v[0-9.]+-r[0-9]+-run${RUN_NUMBER} ${GITHUB_SHA}\$" <<<"$branches" | head -n 1 || true)
+          if [ -n "$mine" ]; then
+            release=$(sed -E 's#^refs/heads/ci/release-(v[0-9.]+-r[0-9]+)-run[0-9]+ .*#\1#' <<<"$mine")
+            number="${release##*-r}"
+            echo "Keeping the release name this run took before"
+          elif [ "$listed" = 1 ]; then
+            last=$( {
+              sed -nE 's#^refs/tags/v[0-9]{2}\.[0-9]{2}\.[0-9]{2}-r([0-9]+)$#\1#p' <<<"$tags"
+              sed -nE 's#^refs/heads/ci/release-v[0-9]{2}\.[0-9]{2}\.[0-9]{2}-r([0-9]+)(-run[0-9]+)? .*#\1#p' <<<"$branches"
+            } | sort -n | tail -n 1)
+            number=$(( ${last:-0} + 1 ))
+            # build.sh names releases this way, in UTC; the build jobs use this
+            # name, so a run that goes past midnight keeps one name
+            release="$(TZ=UTC date +v%y.%m.%d)-r${number}"
+          else
+            number="$RUN_NUMBER"
+            release="$(TZ=UTC date +v%y.%m.%d)-r${number}"
+            echo "::warning::Couldn't list the releases, so this one is numbered by the run instead: r${number}"
+          fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
           echo "Release: $release"
           if [ "$TODO" = defconfig ]; then
             echo "defconfig runs don't release, so no branch"
             exit 0
           fi
 
-          hold="ci/release-$release"
-          # gh prints GitHub's error response on stdout too (404 when there's
-          # no such branch), so only keep what it prints when it succeeds
-          if ! held=$(gh api "repos/$REPO/git/ref/heads/$hold" --jq .object.sha 2>/dev/null); then
-            held=""
-          fi
-          if [ "$held" = "$GITHUB_SHA" ]; then
+          hold="ci/release-${release}-run${RUN_NUMBER}"
+          if [ -n "$mine" ]; then
             echo "$hold already points at $GITHUB_SHA"
-          elif [ -n "$held" ]; then
-            echo "::warning::$hold points at $held, not at the commit being built ($GITHUB_SHA); the release fails if ${GITHUB_REF_NAME} moves on during the build"
-            exit 0
           elif gh api -X POST "repos/$REPO/git/refs" -f ref="refs/heads/$hold" -f sha="$GITHUB_SHA" >/dev/null; then
             echo "Created $hold at $GITHUB_SHA, until the release is out"
           else
@@ -247,7 +280,8 @@ jobs:
           STOCK_NAME: ${{ inputs.STOCK_NAME }}
           STOCK_VERSION: ${{ inputs.STOCK_VERSION }}
           BUILD_NAME: ${{ matrix.name }}
-          RUN_NUM: -r${{ github.run_number }}
+          # The release number (see prepare), which the kernel's name carries too
+          RUN_NUM: -r${{ needs.prepare.outputs.number }}
           RELEASE: ${{ needs.prepare.outputs.release }}
         run: |
           export GIT_CLONE_PROTECTION_ACTIVE=false
