@@ -529,6 +529,16 @@ if [ "$KSU" = "SSU" ]; then
   success "SukiSU Nova options present: ${SSU_REQUIRED[*]} (KPM: $(grep -qx 'CONFIG_KPM=y' "$OUTDIR/.config" && echo on || echo off))"
 fi
 
+if [ "${BOOT_SPOOF:-false}" = "true" ]; then
+  # GKI's built-in command line plus the spoof's, after the bootloader's
+  BUILT_CMDLINE=$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$OUTDIR/.config")
+  if [ "$BUILT_CMDLINE" != "$BOOT_SPOOF_CMDLINE" ] || ! grep -qx 'CONFIG_CMDLINE_EXTEND=y' "$OUTDIR/.config"; then
+    error "BOOT_SPOOF: .config's built-in command line is '$BUILT_CMDLINE'$(grep -qx 'CONFIG_CMDLINE_EXTEND=y' "$OUTDIR/.config" || echo ' without CONFIG_CMDLINE_EXTEND'), expected '$BOOT_SPOOF_CMDLINE'"
+    exit 1
+  fi
+  success "Built-in command line (added after the bootloader's): $BUILT_CMDLINE"
+fi
+
 if [ "$TEST" = "yes" ]; then
   success "Pipeline test done"
   mkdir -p "$RELEASE_DIR"

@@ -382,6 +382,7 @@ def build_release_body():
 		"lto": os.environ.get("LTO_INPUT", ""),
 		"autofdo": os.environ.get("AUTOFDO_INPUT", ""),
 		"hardening": os.environ.get("HARDENING_INPUT", ""),
+		"boot_spoof": os.environ.get("BOOT_SPOOF_INPUT", ""),
 		"stock_name": os.environ.get("STOCK_NAME_INPUT", ""),
 		"test": os.environ.get("TEST_INPUT", ""),
 	}
@@ -429,6 +430,12 @@ def build_release_body():
 	roots = {variant_traits(b, inputs)["root"] for b in all_builds}
 	has_susfs = any(b.get("KSU_SUSFS") == "true" for b in all_builds)
 	lto_setting = lto_setting_text(all_builds, inputs)
+	# Only named when on, so other releases' notes don't change
+	boot_spoof = (
+		f"- Boot state spoof: Enabled (the kernel command line reports a locked bootloader; see the [README](https://github.com/{repo}#boot-state-spoof))\n"
+		if inputs["boot_spoof"] == "true"
+		else ""
+	)
 
 	notes = [f"- **Bootloop?** {bootloop_advice}"]
 	if has_susfs:
@@ -471,7 +478,7 @@ Based on [GKID Kernels](https://github.com/ahmed-alnassif/GKID-Kernels) by [Ahme
 - DroidSpaces: {status(inputs['droidspaces'])}
 - Built-in NoMount (not in FinaSU builds, which load their own): {status(inputs['nm'])}
 - Stock-style kernel name: {status(inputs['stock_name'])}
-
+{boot_spoof}
 > [!Important]
 > These are **GKI** kernels, not custom kernels. Each line below supports **all** devices that shipped with the matching Linux version and Android release (stock or AOSP).
 

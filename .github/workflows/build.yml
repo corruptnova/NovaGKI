@@ -482,6 +482,7 @@ jobs:
           LTO_INPUT: ${{ inputs.LTO }}
           AUTOFDO_INPUT: ${{ inputs.AUTOFDO }}
           HARDENING_INPUT: ${{ inputs.HARDENING }}
+          BOOT_SPOOF_INPUT: ${{ inputs.BOOT_SPOOF }}
           STOCK_NAME_INPUT: ${{ inputs.STOCK_NAME }}
         run: python3 .github/scripts/prepare_release.py
 

@@ -1,0 +1,33 @@
+# Verified-boot state spoof (opt-in via BOOT_SPOOF)
+#
+# Kernel command line parameters, one per line, that gki_defconfig.sh adds to
+# the end of GKI's built-in command line (CONFIG_CMDLINE). GKI's own parameters
+# (bootconfig, kvm-arm.mode=protected, console=ttynull, ...) stay: without
+# "bootconfig" the kernel ignores the bootconfig the bootloader passes
+# androidboot.* in, and Android can't boot.
+#
+# Android's init sets ro.boot.* from the kernel command line before bootconfig,
+# and a ro. property can only be set once, so these give
+# ro.boot.verifiedbootstate, ro.boot.vbmeta.device_state and
+# ro.boot.flash.locked from the start, append-only. A post-boot resetprop of
+# them rewrites them in place and leaves holes in the bootloader_prop area,
+# which Duck Detector's Custom ROM and System Properties cards flag.
+#
+# CONFIG_CMDLINE_EXTEND (GKI's default) adds the built-in command line after the
+# bootloader's. CONFIG_CMDLINE_FORCE would drop the bootloader's and doesn't boot.
+#
+# Caveats (README, "Boot state spoof"):
+# - A bootloader that passes androidboot.verifiedbootstate on the command line
+#   itself (rather than in bootconfig) comes first, so its value wins.
+# - First-stage init still reads the real state from bootconfig, but later
+#   checks see a locked phone: a partition mounted after first stage with AVB
+#   is verified strictly, so it fails to mount if vbmeta was flashed with
+#   verity or verification disabled.
+# - Settings lets you turn OEM unlocking off while the bootloader is unlocked.
+#   Don't, and don't relock the bootloader with this kernel.
+# - /proc/cmdline shows these parameters while /proc/bootconfig has the real
+#   values. SuSFS's CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG (on in SuSFS
+#   builds) can present a consistent replacement once it's configured.
+androidboot.verifiedbootstate=green
+androidboot.vbmeta.device_state=locked
+androidboot.flash.locked=1
