@@ -23,8 +23,9 @@
 #   checks see a locked phone: a partition mounted after first stage with AVB
 #   is verified strictly, so it fails to mount if vbmeta was flashed with
 #   verity or verification disabled.
-# - Settings lets you turn OEM unlocking off while the bootloader is unlocked.
-#   Don't, and don't relock the bootloader with this kernel.
+# - Settings thinks the bootloader is locked, so it lets OEM unlocking be
+#   turned off. Leave it on: no custom kernel boots on a relocked bootloader,
+#   and with it off the bootloader can't be unlocked again to recover.
 # - /proc/cmdline shows these parameters while /proc/bootconfig has the real
 #   values. SuSFS's CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG (on in SuSFS
 #   builds) can present a consistent replacement once it's configured.
