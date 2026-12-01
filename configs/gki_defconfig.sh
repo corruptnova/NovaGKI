@@ -123,6 +123,11 @@ if [ "$NH" = "true" ]; then
   apply_config "$WORKDIR/configs/nethunter.config" "$DEFCONFIG"
 fi
 
+if [ "${BOOT_SPOOF:-false}" = "true" ]; then
+  echo "🫥 Injecting verified-boot cmdline params (first-stage derive, no resetprop)"
+  apply_config "$WORKDIR/configs/bootspoof.config" "$DEFCONFIG"
+fi
+
 if [ "$KSU_COMPAT" != "true" ]; then
   echo "🔧 Disable useless debugging configs for performance and resources"
   cat >> $DEFCONFIG <<EOF
