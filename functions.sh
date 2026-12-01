@@ -1079,6 +1079,48 @@ export_ipc_ns_for_rust_binder() {
     fi
 }
 
+# NetHunter's rtw88 driver: lwfinger/rtw88 (our fork of it), which is laid
+# out to be built outside a kernel tree (modules rtw_*, one Makefile that
+# forces every option on). In the tree it replaces the kernel's own rtw88,
+# with the in-tree Kconfig and Makefile from kernel-patches/nethunter/rtw88
+# (modules rtw88_*, as the kernel names them, so WirelessKSU finds them). A
+# source the fork gains that the Makefile doesn't list is warned about.
+install_rtw88() {
+  local repo="$1" ref="$2" dir="drivers/net/wireless/realtek/rtw88"
+  local intree="$KERNEL_PATCHES/nethunter/rtw88" src missing=""
+
+  log "Installing rtw88 from $(simplify_gh_url "$repo") | $ref"
+  rm -rf rtw88-src
+  if ! retry git clone -q --depth=1 -b "$ref" "$repo" rtw88-src 2>/dev/null; then
+    # A commit can't be cloned at depth 1 by name: fetch it instead
+    rm -rf rtw88-src
+    git init -q rtw88-src && git -C rtw88-src remote add origin "$repo" &&
+      retry git -C rtw88-src fetch -q --depth=1 origin "$ref" &&
+      git -C rtw88-src -c advice.detachedHead=false checkout -q FETCH_HEAD || {
+      error "Couldn't get rtw88 '$ref' from $repo"
+      return 1
+    }
+  fi
+  success "rtw88 at $(git -C rtw88-src rev-parse --short HEAD) ($(git -C rtw88-src log -1 --format=%cs))"
+
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  # The driver and its firmware; not the out-of-tree build's keys, scripts and tools
+  cp rtw88-src/*.c rtw88-src/*.h "$dir/"
+  [ -d rtw88-src/firmware ] && cp -r rtw88-src/firmware "$dir/"
+  rm -f "$dir/convert_firmware.c" "$dir/convert_firmware.h"
+  rm -rf rtw88-src
+  cp "$intree/Kconfig" "$intree/Makefile" "$dir/"
+
+  for src in "$dir"/rtw8*.c "$dir"/rtw88xxa.c; do
+    src="$(basename "$src" .c)"
+    grep -qE "\b${src}\.o\b" "$dir/Makefile" || missing+=" $src.c"
+  done
+  if [ -n "$missing" ]; then
+    echo "::warning::rtw88: the fork has sources that kernel-patches/nethunter/rtw88/Makefile doesn't build:$missing"
+  fi
+}
+
 # The NetHunter rtw88 driver picks mac80211 APIs by Linux version. Linux 5.19
 # moved a station's HT/VHT capabilities, rates and bandwidth into sta->deflink
 # (per-link data for Wi-Fi 7), and android14-5.15 has that backported, so on

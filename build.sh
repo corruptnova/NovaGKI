@@ -10,7 +10,10 @@ BUILD_USER="${GITHUB_REPOSITORY_OWNER:-builder}"
 BUILD_HOST="$KERNEL_NAME"
 # Release tags and build timestamps use this time zone
 TIMEZONE="UTC"
-ANYKERNEL_REPO="https://github.com/ahmed-alnassif/AK3-GKID"
+# NetHunter: the Realtek rtw88 driver, from our fork of lwfinger/rtw88 (set
+# RTW88_REF to a branch, tag or commit to pin it; default master)
+RTW88_REPO="https://github.com/corruptnova/rtw88"
+RTW88_REF="${RTW88_REF:-master}"
 
 KERNEL_DEFCONFIG="gki_defconfig"
 
@@ -239,9 +242,7 @@ if [ "$NH" = "true" ] && [ "$No_DS" = "false" ]; then
     || NH_PATCH="$KERNEL_PATCHES/nethunter/0001-mac80211-cfg80211-Add-monitor-mode-and-packet-inject.patch"
   log "Using $(basename "$NH_PATCH")"
   apply_patch_file "$NH_PATCH"
-  git clone --depth=1 "https://github.com/ahmed-alnassif/rtw88"
-  rm -rf "drivers/net/wireless/realtek/rtw88"
-  mv rtw88 "drivers/net/wireless/realtek/"
+  install_rtw88 "$RTW88_REPO" "$RTW88_REF" || exit 1
   adapt_rtw88_to_deflink
 
   if kernel_version_lt "$KERNEL_VERSION" "6.1"; then
@@ -711,37 +712,33 @@ fi
 
 cd $WORKDIR
 
-log "Cloning anykernel from $(simplify_gh_url "$ANYKERNEL_REPO")"
-git clone -q --depth=1 $ANYKERNEL_REPO anykernel
+# The installer is the repo's own copy of AnyKernel3 (ak3/, from AK3-GKID), so
+# packaging doesn't depend on another repo's latest commit
+log "Preparing the AnyKernel3 installer from ak3/"
+rm -rf anykernel
+cp -r "$WORKDIR/ak3" anykernel
 
 AK3_ZIP_NAME=${AK3_ZIP_NAME//REL/$RELEASE}
-# AK3-GKID shows GKID's banner and messages on the install screen; use ours
-cp "$WORKDIR/ak3/banner" "$WORKDIR/anykernel/banner"
-sed -i \
-  -e "s/kernel.string=.*/kernel.string=${KERNEL_NAME} ${RELEASE} ${LINUX_VERSION} ${VARIANT}/g" \
-  -e "s/supported_kernel=\".*\"/supported_kernel=\"${KERNEL_VERSION}\"/g" \
-  -e "s/GKID Supported:/${KERNEL_NAME} supported:/" \
-  -e "s/Thank you for using GKID/Thank you for using ${KERNEL_NAME}/" \
-  -e "s#^ui_print \"Please join our community.*#ui_print \"Help and bug reports: ${GKI_RELEASES_REPO}/issues\"#" \
-  -e "/t\.me\/ahmed_alnassif_tg/d" \
-  $WORKDIR/anykernel/anykernel.sh
-
-# The installer only checks the Linux version, which lets an android13-5.15 zip
-# onto an android14-5.15 phone. Also check the KMI's Android number, from the
-# running kernel's release (ak3/kmi-check.sh, after the Linux version check).
+# The installer only checks the Linux version, which would let an
+# android13-5.15 zip onto an android14-5.15 phone; anykernel.sh also checks
+# the KMI's Android number when the zip has one
 ZIP_KMI="${KERNEL_KMI%%-*}"
 if [[ "$ZIP_KMI" =~ ^android[0-9]+$ ]]; then
-  sed "s/@ZIP_KMI@/$ZIP_KMI/" "$WORKDIR/ak3/kmi-check.sh" > "$WORKDIR/ak3-kmi-check.sh"
-  sed -i '/^\[\[ "\$kernel_version" == "\$supported_kernel" \]\] && kernel_supported=true$/r '"$WORKDIR/ak3-kmi-check.sh" \
-    "$WORKDIR/anykernel/anykernel.sh"
-  rm -f "$WORKDIR/ak3-kmi-check.sh"
-  if ! grep -q "^supported_kmi=\"$ZIP_KMI\"$" "$WORKDIR/anykernel/anykernel.sh"; then
-    error "Couldn't add the KMI check to AnyKernel3's anykernel.sh (has its kernel version check changed?)"
-    exit 1
-  fi
   success "Installer checks the KMI: $ZIP_KMI-$KERNEL_VERSION"
 else
   warning "No KMI for $GKI_LINE ('$KERNEL_KMI'): the installer only checks the Linux version"
+  ZIP_KMI=""
+fi
+sed -i \
+  -e "s#@KERNEL_STRING@#${KERNEL_NAME} ${RELEASE} ${LINUX_VERSION} ${VARIANT}#" \
+  -e "s#@SUPPORTED_KERNEL@#${KERNEL_VERSION}#" \
+  -e "s#@ZIP_KMI@#${ZIP_KMI}#" \
+  -e "s#@KERNEL_NAME@#${KERNEL_NAME}#g" \
+  -e "s#@ISSUES_URL@#${GKI_RELEASES_REPO}/issues#" \
+  anykernel/anykernel.sh
+if grep -q '@[A-Z_]*@' anykernel/anykernel.sh; then
+  error "anykernel.sh still has unfilled fields: $(grep -o '@[A-Z_]*@' anykernel/anykernel.sh | sort -u | tr '\n' ' ')"
+  exit 1
 fi
 
 cd anykernel
