@@ -142,7 +142,7 @@ Add `--suspend` to also check that the phone still suspends. The exit status is 
 
 **Optional features** (the release notes list which ones a release includes)
 - **DroidSpaces:** Linux containers (SysV IPC, namespaces, devtmpfs, netfilter for UFW and Fail2ban)
-- **NetHunter:** monitor mode and packet injection, Realtek rtw88 and other USB Wi-Fi drivers, Bluetooth HCI, SDR. Wireless drivers built as modules ship as a separate `WirelessKSU` module zip.
+- **NetHunter:** monitor mode and packet injection, Realtek rtw88 and other USB Wi-Fi drivers, Bluetooth HCI, SDR. Wireless drivers built as modules ship as a separate `WirelessKSU` module zip. The rtw88 driver comes from [our fork](https://github.com/corruptnova/rtw88) of [lwfinger/rtw88](https://github.com/lwfinger/rtw88), built in the tree with the Kconfig and Makefile in `kernel-patches/nethunter/rtw88`.
 - **NoMount:** built into BakaSU kernels (FinaSU loads its own)
 
 ### Switching TCP congestion control
@@ -189,6 +189,7 @@ To check that GitHub's runners can reach a source on another server, and get a c
 | Variable | What it does |
 |---|---|
 | `FINASU_REF` | FinaSU branch or tag to build (default `dev`) |
+| `RTW88_REF` | rtw88 branch, tag or commit to build, from [corruptnova/rtw88](https://github.com/corruptnova/rtw88) (default `master`) |
 | `FINASU_CERT_SIZE`, `FINASU_CERT_HASH` | Manager certificate to trust; skips the APK download |
 | `KMI_STRICT=true` or `false` | Whether a changed or missing symbol that vendor modules use fails the build. Default: on for every line |
 
@@ -219,7 +220,8 @@ The serial log is saved as `boot-test-<line>-<variant>.log` in the build artifac
 - fake `config.gz` patch by fatalcoder524; wakelock timeout patch by Panchajanya1999
 - BBRv3 by Google's BBR team; KMI-safe backports based on fatalcoder524's
 - [GKI_FinaSU](https://github.com/muling0721/GKI_FinaSU) by muling0721: the FinaSU manager certificate extractor
-- [AnyKernel3](https://github.com/osm0sis/AnyKernel3) by osm0sis
+- [AnyKernel3](https://github.com/osm0sis/AnyKernel3) by osm0sis, as set up for GKI kernels in [AK3-GKID](https://github.com/ahmed-alnassif/AK3-GKID) (the installer in `ak3/` is a copy of it)
+- [rtw88](https://github.com/lwfinger/rtw88) by Larry Finger and contributors: the Realtek Wi-Fi driver NetHunter builds use
 - [Neutron Clang](https://github.com/Neutron-Toolchains); Google's [prebuilt clang](https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86) for 6.12
 - DroidSpaces kernel config by [ravindu644](https://github.com/ravindu644)
 
