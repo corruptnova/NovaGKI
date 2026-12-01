@@ -1100,6 +1100,31 @@ adapt_rtw88_to_deflink() {
     success "rtw88: using the sta->deflink API backported to this $KERNEL_VERSION kernel ($(grep -l 'NovaGKI: this kernel has sta->deflink' "$dir"/*.c "$dir"/*.h | wc -l) files)"
 }
 
+# Download a +archive tarball from Gitiles (android.googlesource.com) to $2.
+# Gitiles builds the tarball while it sends it and can end the transfer early
+# without an error, so curl succeeds with a cut-off file: r41's 6.12 BSU job
+# failed on "gzip: stdin: unexpected end of file" extracting clang that way.
+# Check the whole gzip stream and download again until it's complete. A
+# transfer stalled below 100 KB/s for 2 minutes fails (and is retried)
+# instead of hanging until the job times out.
+download_gitiles_archive() {
+    local url="$1" out="$2" attempt max=4
+
+    for ((attempt = 1; attempt <= max; attempt++)); do
+        rm -f "$out"
+        if ! command curl -fsSL --speed-limit 102400 --speed-time 120 -o "$out" "$url"; then
+            warning "Download of $(basename "$out") failed (attempt $attempt/$max)"
+        elif ! gzip -t "$out" 2>/dev/null; then
+            warning "Download of $(basename "$out") was cut off at $(du -h "$out" | cut -f1) (attempt $attempt/$max)"
+        else
+            return 0
+        fi
+        [[ $attempt -lt $max ]] && sleep $((attempt * 10))
+    done
+    rm -f "$out"
+    return 1
+}
+
 # Google's prebuilt clang releases (AOSP platform/prebuilts/clang/host/linux-x86),
 # pinned to a commit so versions later pruned from the branch stay downloadable
 GKI_CLANG_REPO="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86"
@@ -1136,12 +1161,9 @@ setup_gki_clang() {
     log "Downloading Google's clang-$ver (the compiler GKI is built with)"
     archive="$(dirname "$dest")/clang-$ver.tar.gz"
     rm -rf "$dest" && mkdir -p "$dest"
-    # A transfer stalled below 100 KB/s for 2 minutes fails (and is retried)
-    # instead of hanging until the job times out
-    curl -fsSL --speed-limit 102400 --speed-time 120 -o "$archive" \
-        "$GKI_CLANG_REPO/+archive/$GKI_CLANG_COMMIT/clang-$ver.tar.gz" || {
+    download_gitiles_archive "$GKI_CLANG_REPO/+archive/$GKI_CLANG_COMMIT/clang-$ver.tar.gz" "$archive" || {
         error "Failed to download clang-$ver from $GKI_CLANG_REPO at $GKI_CLANG_COMMIT (if this line now pins a newer clang, update GKI_CLANG_COMMIT)"
-        rm -f "$archive"
+        rm -rf "$dest"
         return 1
     }
     # The Android userspace runtimes and Python are ~1.2 GB the kernel doesn't use
@@ -1206,9 +1228,7 @@ setup_rust_toolchain() {
         log "Downloading Google's Rust $ver (the toolchain GKI's Rust code is built with)"
         archive="${WORKDIR:-$PWD}/.rust/rust-$dir.tar.gz"
         rm -rf "$dest" && mkdir -p "$dest"
-        # A transfer stalled below 100 KB/s for 2 minutes fails instead of hanging
-        if ! curl -fsSL --speed-limit 102400 --speed-time 120 -o "$archive" \
-            "$GKI_RUST_REPO/+archive/$GKI_RUST_COMMIT/linux-x86/$dir.tar.gz"; then
+        if ! download_gitiles_archive "$GKI_RUST_REPO/+archive/$GKI_RUST_COMMIT/linux-x86/$dir.tar.gz" "$archive"; then
             error "Failed to download Rust $dir from $GKI_RUST_REPO at $GKI_RUST_COMMIT (if this line now pins a newer Rust, update GKI_RUST_COMMIT)"
             rm -rf "$archive" "$dest"
             return 1
