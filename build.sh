@@ -84,6 +84,7 @@ log "Setting Kernel variant"
 case "$KSU" in
   "BSU") VARIANT="BakaSU" ;;
   "FSU") VARIANT="FinaSU" ;;
+  "SSU") VARIANT="SukiSU-Nova" ;;
   "KSU") VARIANT="KernelSU" ;;
   "no") VARIANT="Vanilla" ;;
   "vnlto") VARIANT="Vanilla+NoLTO" ;;
@@ -271,6 +272,19 @@ if [ "$KSU" = "FSU" ]; then
     # side is applied here (no 10_enable_susfs_for_ksu.patch)
     clone_susfs
     apply_susfs_patches
+  fi
+fi
+
+if [ "$KSU" = "SSU" ]; then
+  log "SukiSU Nova included"
+  # builtin carries SUSFS's KernelSU side (as FinaSU does), so only the kernel
+  # side is applied here
+  if susfs_included; then
+    install_sukisu_nova "${SUKISU_NOVA_REF:-builtin}" || exit 1
+    clone_susfs
+    apply_susfs_patches
+  else
+    install_sukisu_nova "${SUKISU_NOVA_REF:-main}" || exit 1
   fi
 fi
 
@@ -500,6 +514,19 @@ if [ "$KSU" = "FSU" ]; then
     fi
   done
   success "FinaSU options present: ${FSU_REQUIRED[*]}"
+fi
+
+if [ "$KSU" = "SSU" ]; then
+  log "DEBUG: Checking .config for SukiSU Nova"
+  SSU_REQUIRED=(CONFIG_KSU=y)
+  susfs_included && SSU_REQUIRED+=(CONFIG_KSU_SUSFS=y CONFIG_KSU_SUSFS_INLINE_HOOK=y)
+  for opt in "${SSU_REQUIRED[@]}"; do
+    if ! grep -qx "$opt" "$OUTDIR/.config"; then
+      error "$opt missing from .config"
+      exit 1
+    fi
+  done
+  success "SukiSU Nova options present: ${SSU_REQUIRED[*]} (KPM: $(grep -qx 'CONFIG_KPM=y' "$OUTDIR/.config" && echo on || echo off))"
 fi
 
 if [ "$TEST" = "yes" ]; then
