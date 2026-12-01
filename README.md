@@ -1,6 +1,6 @@
 # NovaGKI
 
-GKI kernels for Android devices on Linux 5.10, 5.15, 6.1, 6.6 and 6.12, with FinaSU or BakaSU root, SuSFS hiding, KMI-safe hardening and performance tuning.
+GKI kernels for Android devices on Linux 5.10, 5.15, 6.1, 6.6 and 6.12, with FinaSU, BakaSU or SukiSU Nova root, SuSFS hiding, KMI-safe hardening and performance tuning.
 
 > [!NOTE]
 > **Based on [GKID Kernels](https://github.com/ahmed-alnassif/GKID-Kernels) by [Ahmed Al-Nassif](https://github.com/ahmed-alnassif).**
@@ -37,8 +37,9 @@ Each release has one zip per variant for each kernel line, named `NovaGKI-<varia
 |---|---|---|---|
 | **FinaSU+SuSFS** | [FinaSU](https://github.com/LyraVoid/FinaSU) | [FinaSU manager](https://github.com/LyraVoid/FinaSU/releases) | FinaSU's own driver, loaded by FinaSU |
 | **BakaSU+SuSFS** | [BakaSU](https://github.com/Baka-SU/BakaSU) | [BakaSU manager](https://github.com/Baka-SU/BakaSU) | Built in when the release notes list it as enabled |
+| **SukiSU-Nova+SuSFS** | [SukiSU Nova](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU) (its `builtin` branch, which has SuSFS) | [SukiSU Nova manager](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/releases) | Built in when the release notes list it as enabled |
 
-Both include SuSFS v2.4.0, Baseband Guard, NTSync, BBRv3 and the hardening and hiding changes below. Neither has KPM.
+All of them include SuSFS v2.4.0, Baseband Guard, NTSync, BBRv3 and the hardening and hiding changes below. Only SukiSU Nova has KPM, which it turns on by default.
 
 Releases are named `vYY.MM.DD-rN` on the [Releases](../../releases) page. Tested builds are full releases (the one marked Latest); test builds are pre-releases. `N` counts up from the highest release there is, so it only skips the numbers of pre-releases that were deleted.
 
@@ -46,12 +47,12 @@ Releases are named `vYY.MM.DD-rN` on the [Releases](../../releases) page. Tested
 
 1. Download the zip for your kernel line and variant from [Releases](../../releases).
 2. Flash it with one of:
-   - your root manager's **Install AnyKernel3** option (FinaSU and BakaSU both have it)
+   - your root manager's **Install AnyKernel3** option (FinaSU and BakaSU have it)
    - a custom recovery (TWRP, OrangeFox, …)
    - a kernel flasher app
-3. Reboot and install the manager app for that variant. The FinaSU kernel trusts only the official FinaSU manager.
+3. Reboot and install the manager app for that variant. The FinaSU and SukiSU Nova kernels trust only their official managers.
 
-### Switching between FinaSU and BakaSU
+### Switching between variants
 
 You can flash one variant over the other from the running manager. Afterwards:
 
@@ -60,7 +61,7 @@ You can flash one variant over the other from the running manager. Afterwards:
   - If [maxsteeel's NoMount](https://github.com/maxsteeel/nomount) module was installed while NoMount was built into your kernel, the module deleted its own driver during install. FinaSU steps aside for that module, so on a FinaSU kernel neither driver loads.
   - Fix it by reinstalling the module, or by uninstalling it and choosing NoMount in FinaSU's mount settings.
 - **FinaSU's NoMount and hiding:** every app sees module files until you exclude it. Go to NoMount → **Excluded apps** → **Follow app profiles** → **Save** to hide them from non-root apps, as the default mount mode does. Repeat after installing apps or changing profiles.
-- **SuSFS settings:** [ReSuSFS](https://github.com/ahmed-alnassif/ReSuSFS) works on both variants. FinaSU also has its own SuSFS page, which does nothing until you configure it. Use one or the other so they don't overwrite each other.
+- **SuSFS settings:** [ReSuSFS](https://github.com/ahmed-alnassif/ReSuSFS) works on every variant. FinaSU and SukiSU Nova also have their own SuSFS page (FinaSU's does nothing until you configure it). Use one or the other so they don't overwrite each other.
 
 ## Checking a flashed build
 
@@ -85,6 +86,7 @@ Add `--suspend` to also check that the phone still suspends. The exit status is 
 
 **Root**
 - **FinaSU + SuSFS variant (new):** works with the official FinaSU manager app, with SuSFS inline hooks and preinit.
+- **SukiSU Nova + SuSFS variant (new):** SukiSU Nova's `builtin` branch, which carries SuSFS's KernelSU side, with SuSFS inline hooks and KPM. Works with the official SukiSU Nova manager app.
 - **BakaSU SELinux types:** the types BakaSU injects (`ksu`, `ksu_file` and module types) are registered with SuSFS, so SELinux context probes such as Duck Detector's can't confirm them.
 
 **Kernel source and compatibility**
@@ -143,7 +145,7 @@ Add `--suspend` to also check that the phone still suspends. The exit status is 
 **Optional features** (the release notes list which ones a release includes)
 - **DroidSpaces:** Linux containers (SysV IPC, namespaces, devtmpfs, netfilter for UFW and Fail2ban)
 - **NetHunter:** monitor mode and packet injection, Realtek rtw88 and other USB Wi-Fi drivers, Bluetooth HCI, SDR. Wireless drivers built as modules ship as a separate `WirelessKSU` module zip.
-- **NoMount:** built into BakaSU kernels (FinaSU loads its own)
+- **NoMount:** built into BakaSU and SukiSU Nova kernels (FinaSU loads its own)
 
 ### Switching TCP congestion control
 
@@ -159,7 +161,7 @@ To make it permanent, put the command in a script in `/data/adb/service.d/`.
 
 ## Building
 
-Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** ([`.github/workflows/build.yml`](.github/workflows/build.yml)) and click **Run workflow**. Every `kernel` run publishes a release with all the lines it built: a pre-release by default, or a full release marked Latest with `PRERELEASE` off. Its number is one more than the highest release, so failed runs and deleted pre-releases don't use numbers up; a pre-release that's kept keeps its number, so it can be made a full release as it is. The release goes on the commit that was built. GitHub only lets the workflow release a commit that changes a workflow file while a branch points at it, so a run keeps a temporary `ci/release-vYY.MM.DD-rN-runM` branch on that commit from its start until the release is out; it also reserves the number while the run builds. That way merging into the branch during a build doesn't stop the release. Jobs run two at a time, so an `All` run (12 jobs) takes about six times as long as a single line.
+Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** ([`.github/workflows/build.yml`](.github/workflows/build.yml)) and click **Run workflow**. Every `kernel` run publishes a release with all the lines it built: a pre-release by default, or a full release marked Latest with `PRERELEASE` off. Its number is one more than the highest release, so failed runs and deleted pre-releases don't use numbers up; a pre-release that's kept keeps its number, so it can be made a full release as it is. The release goes on the commit that was built. GitHub only lets the workflow release a commit that changes a workflow file while a branch points at it, so a run keeps a temporary `ci/release-vYY.MM.DD-rN-runM` branch on that commit from its start until the release is out; it also reserves the number while the run builds. That way merging into the branch during a build doesn't stop the release. Jobs run two at a time, so an `All` run (18 jobs: three variants for each of the six lines) takes about nine times as long as one variant on one line.
 
 | Input | Default | What it does |
 |---|---|---|
@@ -170,7 +172,7 @@ Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** (
 | `CLEAN_LTO_CACHE` | on | Clears the ThinLTO cache first |
 | `DROIDSPACES` | on | DroidSpaces support |
 | `NH` | on | NetHunter drivers and patches |
-| `NM` | off | Builds NoMount into BakaSU kernels (FinaSU always uses its own) |
+| `NM` | off | Builds NoMount into BakaSU and SukiSU Nova kernels (FinaSU always uses its own) |
 | `AUTOFDO` | on | Uses the in-tree AutoFDO profile |
 | `HARDENING` | on | KMI-safe hardening |
 | `STOCK_NAME` | off | Reports a stock GKI-style kernel release |
@@ -189,6 +191,7 @@ To check that GitHub's runners can reach a source on another server, and get a c
 | Variable | What it does |
 |---|---|
 | `FINASU_REF` | FinaSU branch or tag to build (default `dev`) |
+| `SUKISU_NOVA_REF` | SukiSU Nova branch, tag or commit to build (default `builtin`, which has SuSFS). Its source is only on its [self-hosted server](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU): the GitHub copy is out of date, so a build that can't reach the server fails |
 | `FINASU_CERT_SIZE`, `FINASU_CERT_HASH` | Manager certificate to trust; skips the APK download |
 | `KMI_STRICT=true` or `false` | Whether a changed or missing symbol that vendor modules use fails the build. Default: on for every line |
 

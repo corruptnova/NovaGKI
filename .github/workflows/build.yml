@@ -219,13 +219,15 @@ jobs:
       - name: Generate build matrix
         id: set-matrix
         env:
-          # CI builds BakaSU + SUSFS and FinaSU + SUSFS for the selected GKI line(s).
+          # CI builds BakaSU + SUSFS, FinaSU + SUSFS and SukiSU Nova + SUSFS for
+          # the selected GKI line(s).
           KERNEL_VERSION: ${{ github.event.inputs.KERNEL_VERSION }}
           BUILD_VANILLA: "false"
           BUILD_KSU: "false"
           BUILD_KSU_SUSFS: "true"
           BUILD_FSU_SUSFS: "true"
-          VARIANTS: "BSU+SUSFS,FSU+SUSFS"
+          BUILD_SSU_SUSFS: "true"
+          VARIANTS: "BSU+SUSFS,FSU+SUSFS,SSU+SUSFS"
         run: |
           python3 py/generate-matrix.py >> "$GITHUB_OUTPUT"
 
@@ -260,6 +262,7 @@ jobs:
           variant: ${{ matrix.name }}
 
       - name: Run Build Script
+        id: build
         env:
           GH_TOKEN: ${{ github.token }}
           KERNEL_VERSION: ${{ matrix.kernel_version }}
@@ -292,6 +295,7 @@ jobs:
       # and checks it reaches userspace with this build's features. The serial
       # log goes into the build artifacts as boot-test-<line>-<variant>.log.
       - name: Boot test (QEMU)
+        id: boot-test
         if: inputs.TODO == 'kernel' && inputs.TEST != 'yes' && inputs.BOOT_TEST != 'off'
         env:
           BOOT_TEST: ${{ inputs.BOOT_TEST }}
@@ -381,6 +385,9 @@ jobs:
           ANDROID_RELEASE=${{ env.ANDROID_RELEASE }}
           KERNEL_SOURCE_REPO=${{ env.KERNEL_SOURCE_REPO }}
           KERNEL_SOURCE_BRANCH=${{ env.KERNEL_SOURCE_BRANCH }}
+          BUILD_OUTCOME=${{ steps.build.outcome }}
+          BOOT_TEST_OUTCOME=${{ steps.boot-test.outcome }}
+          JOB_STATUS=${{ job.status }}
           EOF
 
           echo "BUILD_VARIANT=${{ matrix.name }}" >> build-env-${{ matrix.name }}.txt
@@ -455,8 +462,13 @@ jobs:
           sha256sum *.zip > checksums.txt
           md5sum *.zip > checksums-md5.txt
 
+      # A build that fails still saves its environment (with what it got to),
+      # and one that never finished saves none: the release notes list both
+      # from the outcomes above and the matrix, with a link to this run
       - name: Load environment from builds and prepare release body
         env:
+          MATRIX: ${{ needs.prepare.outputs.matrix }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           TEST_INPUT: ${{ inputs.TEST }}
           DROIDSPACES_INPUT: ${{ inputs.DROIDSPACES }}
           NH_INPUT: ${{ inputs.NH }}

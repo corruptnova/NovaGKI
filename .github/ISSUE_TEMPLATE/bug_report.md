@@ -33,9 +33,9 @@ Please provide **BOTH** logs as a **single ZIP file**:
 3. **Zip both files** and attach here
 
 **Screenshots**
-If applicable, add screenshots of error messages or of your root manager (FinaSU / BakaSU).
+If applicable, add screenshots of error messages or of your root manager (FinaSU / BakaSU / SukiSU Nova).
 
 **Additional context**
-- Does the issue occur on one variant only (FinaSU or BakaSU)?
+- Does the issue occur on one variant only (FinaSU, BakaSU or SukiSU Nova)?
 - Output of `scripts/post-flash-check.sh`, if you could run it
 - Any recent changes before the bug appeared?

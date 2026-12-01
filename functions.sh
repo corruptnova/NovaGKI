@@ -351,6 +351,96 @@ install_ksu() {
   curl -LSs "$URL" | bash -s "$REF"
 }
 
+# SukiSU Nova's up-to-date source is only on its self-hosted server (port
+# 20004); the GitHub copy is well out of date, so there's no fallback to it: a
+# build that can't reach the server fails. Its `builtin` branch carries the
+# KernelSU side of SUSFS, its `main` branch none.
+SUKISU_NOVA_URL="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
+SUKISU_NOVA_WEB="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
+
+clone_sukisu_nova() {
+  rm -rf "$2"
+  git clone -q "$1" "$2"
+}
+
+# SukiSU Nova (since a73ac1b, 28 Nov 2026) picks avc_has_perm()'s
+# signature from whether security.h mentions "struct selinux_state", but GKI
+# 6.6 and 6.12 still declare the struct and have the 6.4+ signature without
+# it: the build fails with "too many arguments to function call, expected 5,
+# have 6" (supercall/perm.c). Its own comment says the state argument ran
+# from 4.17 to 6.4, and its other uses of the flag pair it with < 6.4: do the
+# same here. Only the exact upstream lines are changed, so once SukiSU Nova
+# fixes this, nothing is.
+fix_sukisu_nova_avc_has_perm() {
+  local util="$1/kernel/include/util.h"
+  local old='#if defined(KSU_COMPAT_HAS_SELINUX_STATE)'
+  local next='#define ksu_avc_has_perm_compat(...) avc_has_perm(&selinux_state, __VA_ARGS__)'
+
+  [ -f "$util" ] || return 0
+  if [ "$(grep -A1 -xF "$old" "$util" | tail -n 1)" != "$next" ]; then
+    log "SukiSU Nova: avc_has_perm() signature check left as it is"
+    return 0
+  fi
+  sed -i "/^#if defined(KSU_COMPAT_HAS_SELINUX_STATE)\$/{N;s/^\(#if defined(KSU_COMPAT_HAS_SELINUX_STATE)\)\(\n#define ksu_avc_has_perm_compat\)/\1 \&\& LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0)\2/}" "$util"
+  if grep -qxF "$old && LINUX_VERSION_CODE < KERNEL_VERSION(6, 4, 0)" "$util"; then
+    success "SukiSU Nova: avc_has_perm() takes selinux_state only before 6.4"
+  else
+    error "SukiSU Nova: couldn't fix the avc_has_perm() signature check in $util"
+    return 1
+  fi
+}
+
+# SukiSU Nova builds all of its code as one object with -g0 (no debug info, so
+# its types stay out of DWARF and BTF), and that object always exports its
+# KPM helpers (KSU_CAN_USE_KPM is defined on 3.10+, whatever CONFIG_KPM is).
+# 6.12+ version exported symbols from DWARF (gendwarfksyms), which fails on an
+# object without it: "dwarf_get_units failed: no debugging information?".
+# Skip gendwarfksyms for that object, as the kernel does for its own exports
+# that can't be versioned (rust/Makefile): its four exports aren't in GKI's
+# KMI, and the module loader accepts an export without a version.
+fix_sukisu_nova_gendwarfksyms() {
+  local kbuild="$1/kernel/Kbuild"
+
+  [ -d scripts/gendwarfksyms ] || return 0
+  [ -f "$kbuild" ] || return 0
+  grep -q 'skip_gendwarfksyms' "$kbuild" && return 0
+  cat >> "$kbuild" <<'EOF'
+
+# NovaGKI: this object is built with -g0, and gendwarfksyms needs DWARF
+$(obj)/core/init.o: private skip_gendwarfksyms = 1
+EOF
+  success "SukiSU Nova: its object's exports aren't versioned from DWARF (built with -g0)"
+}
+
+# Does what SukiSU Nova's kernel/setup.sh does, which isn't used: it clones a
+# URL that doesn't work (.../src/branch/builtin-new). The clone is a full one:
+# its Kbuild works the version out from main's commit count, and would fetch
+# the history itself during make from a shallow clone.
+install_sukisu_nova() {
+  local ref="$1" dir="$PWD/KernelSU" drivers="$PWD/drivers" commit
+
+  log "Installing SukiSU Nova from $SUKISU_NOVA_URL | $ref"
+  if ! retry clone_sukisu_nova "$SUKISU_NOVA_URL" "$dir"; then
+    error "Couldn't clone SukiSU Nova from $SUKISU_NOVA_URL (its GitHub copy is out of date, so there's no fallback)"
+    return 1
+  fi
+  if ! git -C "$dir" checkout -q "$ref"; then
+    error "SukiSU Nova has no branch, tag or commit '$ref'"
+    return 1
+  fi
+  commit="$(git -C "$dir" rev-parse HEAD)"
+  fix_sukisu_nova_avc_has_perm "$dir" || return 1
+  fix_sukisu_nova_gendwarfksyms "$dir"
+
+  ln -sf "$(realpath --relative-to="$drivers" "$dir/kernel")" "$drivers/kernelsu"
+  grep -q "kernelsu" "$drivers/Makefile" || printf '\nobj-$(CONFIG_KSU) += kernelsu/\n' >> "$drivers/Makefile"
+  grep -q 'source "drivers/kernelsu/Kconfig"' "$drivers/Kconfig" ||
+    sed -i '/endmenu/i\source "drivers/kernelsu/Kconfig"' "$drivers/Kconfig"
+
+  git -C "$dir" log -5 --format="- [%h]($SUKISU_NOVA_WEB/commit/%H) %s" > "$RELEASE_DIR/SukiSU-Nova_changelog.txt"
+  success "SukiSU Nova $(git -C "$dir" describe --tags --always 2>/dev/null) ($ref) at $commit"
+}
+
 # FinaSU's Kbuild defaults to stock KernelSU's manager signature, so the
 # FinaSU manager would report the driver as unavailable. Read the signing
 # certificate of the latest FinaSU release APK and export it as
@@ -1010,6 +1100,31 @@ adapt_rtw88_to_deflink() {
     success "rtw88: using the sta->deflink API backported to this $KERNEL_VERSION kernel ($(grep -l 'NovaGKI: this kernel has sta->deflink' "$dir"/*.c "$dir"/*.h | wc -l) files)"
 }
 
+# Download a +archive tarball from Gitiles (android.googlesource.com) to $2.
+# Gitiles builds the tarball while it sends it and can end the transfer early
+# without an error, so curl succeeds with a cut-off file: r41's 6.12 BSU job
+# failed on "gzip: stdin: unexpected end of file" extracting clang that way.
+# Check the whole gzip stream and download again until it's complete. A
+# transfer stalled below 100 KB/s for 2 minutes fails (and is retried)
+# instead of hanging until the job times out.
+download_gitiles_archive() {
+    local url="$1" out="$2" attempt max=4
+
+    for ((attempt = 1; attempt <= max; attempt++)); do
+        rm -f "$out"
+        if ! command curl -fsSL --speed-limit 102400 --speed-time 120 -o "$out" "$url"; then
+            warning "Download of $(basename "$out") failed (attempt $attempt/$max)"
+        elif ! gzip -t "$out" 2>/dev/null; then
+            warning "Download of $(basename "$out") was cut off at $(du -h "$out" | cut -f1) (attempt $attempt/$max)"
+        else
+            return 0
+        fi
+        [[ $attempt -lt $max ]] && sleep $((attempt * 10))
+    done
+    rm -f "$out"
+    return 1
+}
+
 # Google's prebuilt clang releases (AOSP platform/prebuilts/clang/host/linux-x86),
 # pinned to a commit so versions later pruned from the branch stay downloadable
 GKI_CLANG_REPO="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86"
@@ -1046,12 +1161,9 @@ setup_gki_clang() {
     log "Downloading Google's clang-$ver (the compiler GKI is built with)"
     archive="$(dirname "$dest")/clang-$ver.tar.gz"
     rm -rf "$dest" && mkdir -p "$dest"
-    # A transfer stalled below 100 KB/s for 2 minutes fails (and is retried)
-    # instead of hanging until the job times out
-    curl -fsSL --speed-limit 102400 --speed-time 120 -o "$archive" \
-        "$GKI_CLANG_REPO/+archive/$GKI_CLANG_COMMIT/clang-$ver.tar.gz" || {
+    download_gitiles_archive "$GKI_CLANG_REPO/+archive/$GKI_CLANG_COMMIT/clang-$ver.tar.gz" "$archive" || {
         error "Failed to download clang-$ver from $GKI_CLANG_REPO at $GKI_CLANG_COMMIT (if this line now pins a newer clang, update GKI_CLANG_COMMIT)"
-        rm -f "$archive"
+        rm -rf "$dest"
         return 1
     }
     # The Android userspace runtimes and Python are ~1.2 GB the kernel doesn't use
@@ -1116,9 +1228,7 @@ setup_rust_toolchain() {
         log "Downloading Google's Rust $ver (the toolchain GKI's Rust code is built with)"
         archive="${WORKDIR:-$PWD}/.rust/rust-$dir.tar.gz"
         rm -rf "$dest" && mkdir -p "$dest"
-        # A transfer stalled below 100 KB/s for 2 minutes fails instead of hanging
-        if ! curl -fsSL --speed-limit 102400 --speed-time 120 -o "$archive" \
-            "$GKI_RUST_REPO/+archive/$GKI_RUST_COMMIT/linux-x86/$dir.tar.gz"; then
+        if ! download_gitiles_archive "$GKI_RUST_REPO/+archive/$GKI_RUST_COMMIT/linux-x86/$dir.tar.gz" "$archive"; then
             error "Failed to download Rust $dir from $GKI_RUST_REPO at $GKI_RUST_COMMIT (if this line now pins a newer Rust, update GKI_RUST_COMMIT)"
             rm -rf "$archive" "$dest"
             return 1

@@ -86,8 +86,9 @@ check_log() { # name expected extended-regex description
 		fail "$1" "no '$3' in dmesg ($4)"
 	fi
 }
-# FinaSU logs "KernelSU version: ...", BakaSU "Initialized with driver version: ..."
-check_log kernelsu "$EXPECT_KSU" "KernelSU: (KernelSU version|Initialized with driver version):" "KernelSU didn't start"
+# FinaSU logs "KernelSU version: ...", BakaSU "Initialized with driver version: ...",
+# SukiSU Nova "welcome to KernelSU version N, package name ..."
+check_log kernelsu "$EXPECT_KSU" "KernelSU: (KernelSU version:|Initialized with driver version:|welcome to KernelSU version )" "KernelSU didn't start"
 check_log susfs "$EXPECT_SUSFS" "susfs is initialized" "SuSFS didn't start"
 check_log nomount "$EXPECT_NOMOUNT" "NoMount: Loaded successfully" "NoMount didn't start"
 check_log baseband_guard "$EXPECT_BBG" "baseband_guard version:" "Baseband Guard didn't start"

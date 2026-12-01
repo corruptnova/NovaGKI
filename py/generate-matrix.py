@@ -43,6 +43,10 @@ BUILD_CONFIGS: Dict[str, List[Dict[str, Any]]] = {
 		config(name="FSU+SUSFS", KSU="FSU", KSU_SUSFS="true"),
 		config(name="Compat+FSU+SUSFS", KSU="FSU", KSU_COMPAT="true", KSU_SUSFS="true"),
 		config(name="Compat+NoDS+FSU+SUSFS", KSU="FSU", KSU_COMPAT="true", KSU_SUSFS="true", No_DS="true")
+	],
+	# SukiSU Nova (its builtin branch, which carries SUSFS's KernelSU side)
+	"BUILD_SSU_SUSFS": [
+		config(name="SSU+SUSFS", KSU="SSU", KSU_SUSFS="true")
 	]
 }
 

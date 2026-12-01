@@ -35,6 +35,11 @@ if [ "$KSU_SUSFS" = "true" ]; then
     # calls added by the SUSFS kernel patch instead
     echo "🔧 FinaSU: SUSFS Inline hook backend"
     echo "CONFIG_KSU_HOOK_SUSFS_INLINE=y" >> "$DEFCONFIG"
+  elif [ "$KSU" = "SSU" ]; then
+    # SukiSU Nova's default with SUSFS, set so a change of default shows up
+    # in build.sh's check instead of silently changing the hooks
+    echo "🔧 SukiSU Nova: SUSFS Inline hooks"
+    echo "CONFIG_KSU_SUSFS_INLINE_HOOK=y" >> "$DEFCONFIG"
   fi
 fi
 

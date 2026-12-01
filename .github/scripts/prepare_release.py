@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import glob
+import json
 import os
 import re
 
@@ -85,8 +86,11 @@ def display_variant_name(build):
 ROOT_NAMES = {
 	"FSU": "FinaSU",
 	"BSU": "BakaSU",
+	"SSU": "SukiSU Nova",
 	"KSU": "KernelSU",
 }
+
+SUKISU_NOVA_WEB = "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
 
 LTO_NAMES = {"fullLTO": "Full", "thinLTO": "Thin", "noneLTO": "None"}
 
@@ -99,6 +103,112 @@ def variant_name(build):
 	if "-" in base_name:
 		return base_name.split("-", 1)[1]
 	return display_variant_name(build)
+
+
+# build.sh's names for each KSU setting, which start a variant's name
+VARIANT_ROOTS = {
+	"BSU": "BakaSU",
+	"FSU": "FinaSU",
+	"SSU": "SukiSU-Nova",
+	"KSU": "KernelSU",
+	"no": "Vanilla",
+	"vnlto": "Vanilla+NoLTO",
+}
+
+
+def expected_variant_name(entry):
+	"""The variant name build.sh gives a matrix entry, for a build that failed before it said."""
+	name = VARIANT_ROOTS.get(entry.get("KSU", ""), "Vanilla")
+	if entry.get("KSU_SUSFS") == "true":
+		name += "+SuSFS"
+	if entry.get("KSU") in ("no", "vnlto") or entry.get("No_DS") == "true":
+		name += "+NoDS"
+	if entry.get("KSU_COMPAT") == "true":
+		name = ("Compat+" if entry.get("C_LTO") == "true" else "Compat+NoLTO+") + name
+	return name
+
+
+def load_matrix():
+	"""This run's build matrix (the prepare job's), by job name; empty if it isn't given."""
+	try:
+		entries = json.loads(os.environ.get("MATRIX") or "{}").get("include", [])
+	except (ValueError, AttributeError):
+		print("[!] MATRIX isn't valid JSON: builds that never finished can't be listed")
+		return {}
+	return {e["name"]: e for e in entries if isinstance(e, dict) and e.get("name")}
+
+
+def build_line(build, matrix):
+	"""A build's GKI line (6.12, android14-5.15), even if it failed before saying."""
+	if build.get("KERNEL_VERSION"):
+		return build["KERNEL_VERSION"]
+	job = build.get("BUILD_VARIANT", "")
+	if job in matrix:
+		return matrix[job].get("kernel_version", "?")
+	return next((v for v in sorted(KERNEL_VERSION_ORDER, key=len, reverse=True) if job.startswith(f"{v}-")), "?")
+
+
+def failure_reason(build):
+	"""Why a build's job didn't succeed, or None if it did (or predates these fields)."""
+	if build.get("JOB_STATUS", "success") in ("", "success"):
+		return None
+	if build.get("BUILD_OUTCOME") != "success":
+		return "the build failed"
+	if build.get("BOOT_TEST_OUTCOME") == "failure":
+		return "it failed the boot test"
+	return "a step after the build failed"
+
+
+def split_failed_builds(all_builds, existing_zips, matrix):
+	"""Builds to list in the release, and the ones whose job failed or never finished.
+
+	A failed build still saves its environment, with whatever it got to: no
+	compiler, maybe no variant name. Its zip isn't in the release (the boot
+	test moves a failing build's zip away), so it's left out of the variant
+	table and its line's details. A build whose zip made it is kept and noted.
+	"""
+	usable, failed = [], []
+	for b in all_builds:
+		reason = failure_reason(b)
+		zip_name = variant_zip_name(b)
+		in_release = bool(zip_name and zip_name in existing_zips)
+		if reason is None or in_release:
+			usable.append(b)
+		if reason is not None:
+			job = b.get("BUILD_VARIANT", "")
+			failed.append({
+				"line": build_line(b, matrix),
+				"variant": b.get("VARIANT") or expected_variant_name({**matrix.get(job, {}), **b}),
+				"reason": reason,
+				"in_release": in_release,
+			})
+	# A job cancelled or lost before it saved anything left no environment
+	saved = {b.get("BUILD_VARIANT") for b in all_builds}
+	for job, entry in matrix.items():
+		if job not in saved:
+			failed.append({
+				"line": entry.get("kernel_version", "?"),
+				"variant": expected_variant_name(entry),
+				"reason": "it didn't finish",
+				"in_release": False,
+			})
+	order = {v: i for i, v in enumerate(KERNEL_VERSION_ORDER)}
+	failed.sort(key=lambda f: (order.get(f["line"], len(order)), f["line"], f["variant"]))
+	return usable, failed
+
+
+def failure_text(f):
+	if f["in_release"]:
+		return f"built, but {f['reason']}: check the run's log before flashing it"
+	return f"{f['reason']}, so it isn't in this release"
+
+
+def failed_builds_note(failed, run_url):
+	if not failed:
+		return ""
+	where = f"[The build run]({run_url}) has the logs." if run_url else "The build run in Actions has the logs."
+	items = "\n".join(f"> - **{f['line']} {f['variant']}**: {failure_text(f)}" for f in failed)
+	return f"> [!Caution]\n> **Not every build succeeded:**\n{items}\n>\n> {where}\n\n"
 
 
 def variant_traits(build, inputs):
@@ -175,7 +285,7 @@ def variant_summary(traits):
 
 
 def variant_table(all_builds, inputs):
-	"""Markdown table of the variants actually in this release, plus whether any is Compat/FinaSU."""
+	"""Markdown table of the variants actually in this release, plus whether any is Compat/FinaSU/SukiSU Nova."""
 	yes_no = lambda v: "✅" if v else "❌"
 	by_variant = {}
 	for b in all_builds:
@@ -195,10 +305,11 @@ def variant_table(all_builds, inputs):
 		lines.append(f"| {name} | {root} | {yes_no(t['susfs'])} | {t['lto']} | {yes_no(t['compat'])} | {yes_no(t['ds_nh'])} |")
 	has_compat = any(t["compat"] for t in rows.values())
 	has_finasu = any(t["root"] == "FinaSU" for t in rows.values())
-	return "\n".join(lines), has_compat, has_finasu
+	has_sukisu = any(t["root"] == "SukiSU Nova" for t in rows.values())
+	return "\n".join(lines), has_compat, has_finasu, has_sukisu
 
 
-def build_kernel_section(kernel_version, builds, repo, tag, existing_zips, inputs):
+def build_kernel_section(kernel_version, builds, repo, tag, existing_zips, inputs, failed=(), run_url=""):
 	android_release = builds[0].get("ANDROID_RELEASE", "unknown")
 	# kernel_version is the GKI line: 5.15, or android14-5.15 for a later KMI
 	label = f"Android{android_release}-{kernel_version.split('-')[-1]}-LTS"
@@ -212,6 +323,8 @@ def build_kernel_section(kernel_version, builds, repo, tag, existing_zips, input
 		if zip_name and zip_name in existing_zips:
 			link = variant_link(variant_name(b), zip_name, repo, tag)
 			file_lines.append(f"{link}: {variant_summary(variant_traits(b, inputs))}")
+	why = f" ([logs]({run_url}))" if run_url else ""
+	file_lines += [f"- {f['variant']}: {'⚠️' if f['in_release'] else '❌'} {failure_text(f)}{why}" for f in failed]
 	files_block = "\n".join(file_lines) if file_lines else "- *No build artifacts found*"
 
 	wireless_prefix = f"WirelessKSU-{kernel_version}-"
@@ -258,6 +371,8 @@ def build_release_body():
 	release_name = shared_env["RELEASE_NAME"]
 
 	existing_zips = {os.path.basename(p) for p in glob.glob("release-artifacts/*.zip")}
+	run_url = os.environ.get("RUN_URL", "")
+	all_builds, failed = split_failed_builds(all_builds, existing_zips, load_matrix())
 	versions = kernel_versions_present(all_builds)
 
 	inputs = {
@@ -282,17 +397,25 @@ def build_release_body():
 	sections = []
 	for kv in versions:
 		builds_for_version = [b for b in all_builds if b.get("KERNEL_VERSION") == kv]
-		label, section = build_kernel_section(kv, builds_for_version, repo, tag, existing_zips, inputs)
+		failed_for_version = [f for f in failed if f["line"] == kv]
+		label, section = build_kernel_section(
+			kv, builds_for_version, repo, tag, existing_zips, inputs, failed_for_version, run_url
+		)
 		toc_entries.append(f"- [{label}](#{slugify(label)})")
 		sections.append(section)
 
-	table_block, has_compat, has_finasu = variant_table(all_builds, inputs)
+	table_block, has_compat, has_finasu, has_sukisu = variant_table(all_builds, inputs)
 	finasu_note = (
 		"**FinaSU builds** need the [FinaSU manager](https://github.com/LyraVoid/FinaSU/releases), "
 		"have no KPM, and use FinaSU's own NoMount instead of the built-in one.\n\n"
 		if has_finasu
 		else ""
 	)
+	if has_sukisu:
+		finasu_note += (
+			f"**SukiSU Nova builds** need the official [SukiSU Nova manager]({SUKISU_NOVA_WEB}/releases) "
+			"(the kernel rejects other builds of it), and have KPM.\n\n"
+		)
 	if has_compat:
 		pick_advice = "**Not sure? Use a `Compat` variant first**: it fixes most boot issues."
 		bootloop_advice = "Flash a **Compat** variant first."
@@ -310,8 +433,9 @@ def build_release_body():
 	notes = [f"- **Bootloop?** {bootloop_advice}"]
 	if has_susfs:
 		susfs_tools = "[ReSuSFS](https://github.com/ahmed-alnassif/ReSuSFS)"
-		if has_finasu:
-			susfs_tools += " or FinaSU's own SuSFS page (FinaSU builds), but not both"
+		own = [name for name, present in (("FinaSU", has_finasu), ("SukiSU Nova", has_sukisu)) if present]
+		if own:
+			susfs_tools += f" or the manager's own SuSFS page ({' and '.join(own)} builds), but not both"
 		notes.append(f"- **SuSFS settings:** manage them with {susfs_tools}.")
 	notes.append(f"- **Found a bug?** Check existing [Issues](https://github.com/{repo}/issues), then open one with logs.")
 	notes_block = "\n".join(f"> {n}" for n in notes)
@@ -319,9 +443,10 @@ def build_release_body():
 	changelog_sources = [
 		("FinaSU", "FinaSU" in roots, "FinaSU_changelog.txt", "https://github.com/LyraVoid/FinaSU/commits/dev"),
 		("BakaSU", "BakaSU" in roots, "BakaSU_changelog.txt", "https://github.com/Baka-SU/BakaSU/commits/main"),
+		("SukiSU Nova", "SukiSU Nova" in roots, "SukiSU-Nova_changelog.txt", f"{SUKISU_NOVA_WEB}/commits/branch/builtin"),
 		("KernelSU", "KernelSU" in roots, "ksu_changelog.txt", "https://github.com/tiann/KernelSU/commits/main"),
-		# Only BakaSU/KernelSU builds carry the built-in NoMount; FinaSU loads its own
-		("NoMount", inputs["nm"] == "true" and bool(roots & {"BakaSU", "KernelSU"}),
+		# FinaSU loads its own NoMount; the other roots carry the built-in one
+		("NoMount", inputs["nm"] == "true" and bool(roots & {"BakaSU", "SukiSU Nova", "KernelSU"}),
 		 "nomount_changelog.txt", "https://github.com/maxsteeel/nomount/commits/master"),
 	]
 	changelogs = "\n\n---\n".join(
@@ -338,7 +463,7 @@ def build_release_body():
 
 Based on [GKID Kernels](https://github.com/ahmed-alnassif/GKID-Kernels) by [Ahmed Al-Nassif](https://github.com/ahmed-alnassif). Features, install steps and credits are in the [README](https://github.com/{repo}#readme).
 
-**Build settings:**
+{failed_builds_note(failed, run_url)}**Build settings:**
 - LTO: {lto_setting}
 - AutoFDO (6.6 and 6.12): {status(inputs['autofdo'])}
 - KMI-safe hardening: {status(inputs['hardening'])}
