@@ -74,6 +74,11 @@ on:
         type: boolean
         default: true
 
+      BOOT_SPOOF:
+        description: "Inject verifiedbootstate=green/device_state=locked/flash.locked=1 on the kernel cmdline so init derives ro.boot.* without resetprop (verify getprop before dropping your spoof module)"
+        type: boolean
+        default: false
+
       STOCK_NAME:
         description: "Report a stock GKI style kernel release instead of the project name (-NovaGKI-rN-...)"
         type: boolean
@@ -280,6 +285,7 @@ jobs:
           NM: ${{ inputs.NM }}
           AUTOFDO: ${{ inputs.AUTOFDO }}
           HARDENING: ${{ inputs.HARDENING }}
+          BOOT_SPOOF: ${{ inputs.BOOT_SPOOF }}
           STOCK_NAME: ${{ inputs.STOCK_NAME }}
           STOCK_VERSION: ${{ inputs.STOCK_VERSION }}
           BUILD_NAME: ${{ matrix.name }}
@@ -476,6 +482,7 @@ jobs:
           LTO_INPUT: ${{ inputs.LTO }}
           AUTOFDO_INPUT: ${{ inputs.AUTOFDO }}
           HARDENING_INPUT: ${{ inputs.HARDENING }}
+          BOOT_SPOOF_INPUT: ${{ inputs.BOOT_SPOOF }}
           STOCK_NAME_INPUT: ${{ inputs.STOCK_NAME }}
         run: python3 .github/scripts/prepare_release.py
 

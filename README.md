@@ -159,6 +159,15 @@ su -c "sysctl -w net.ipv4.tcp_congestion_control=bbr"        # stock BBR (v1)
 
 To make it permanent, put the command in a script in `/data/adb/service.d/`.
 
+### Boot state spoof
+
+Builds with the `BOOT_SPOOF` input on (off by default; the release notes say when it's on) add `androidboot.verifiedbootstate=green androidboot.vbmeta.device_state=locked androidboot.flash.locked=1` ([`configs/bootspoof.cmdline`](configs/bootspoof.cmdline)) to the end of GKI's own built-in kernel command line. Android's init reads the command line before the bootconfig where the bootloader puts the real state, and a `ro.` property can only be set once, so `ro.boot.verifiedbootstate`, `ro.boot.vbmeta.device_state` and `ro.boot.flash.locked` report a locked bootloader from the start. Unlike a `resetprop` module run after boot, that doesn't leave holes in the property area for detectors to find. Check `getprop ro.boot.verifiedbootstate` reads `green` before removing such a module.
+
+- **Verity:** Android still mounts system and vendor knowing the bootloader is unlocked, but later checks see a locked phone. A partition mounted later with verified boot is then checked strictly, so it won't mount if vbmeta was flashed with verity or verification disabled (`fastboot --disable-verity`). Don't use this build on such a phone.
+- **OEM unlocking:** the bootloader only unlocks while **OEM unlocking** is on in Developer options. Settings normally greys it out on an unlocked phone, but this build makes it think the bootloader is locked, so it lets you turn it off. Leave it on. Like any custom kernel, this one won't boot if the bootloader is relocked, and with OEM unlocking off you couldn't unlock it again to recover.
+- **Older bootloaders** that pass the boot state on the command line themselves, rather than in bootconfig, come first, so their real value wins.
+- **`/proc/cmdline`** shows the added parameters while `/proc/bootconfig` has the real values. Apps can't read either, but root can. SuSFS builds can show a consistent replacement once SuSFS's command line spoof is set up.
+
 ## Building
 
 Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** ([`.github/workflows/build.yml`](.github/workflows/build.yml)) and click **Run workflow**. Every `kernel` run publishes a release with all the lines it built: a pre-release by default, or a full release marked Latest with `PRERELEASE` off. Its number is one more than the highest release, so failed runs and deleted pre-releases don't use numbers up; a pre-release that's kept keeps its number, so it can be made a full release as it is. The release goes on the commit that was built. GitHub only lets the workflow release a commit that changes a workflow file while a branch points at it, so a run keeps a temporary `ci/release-vYY.MM.DD-rN-runM` branch on that commit from its start until the release is out; it also reserves the number while the run builds. That way merging into the branch during a build doesn't stop the release. Jobs run two at a time, so an `All` run (18 jobs: three variants for each of the six lines) takes about nine times as long as one variant on one line.
@@ -176,6 +185,7 @@ Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** (
 | `AUTOFDO` | on | Uses the in-tree AutoFDO profile |
 | `HARDENING` | on | KMI-safe hardening |
 | `STOCK_NAME` | off | Reports a stock GKI-style kernel release |
+| `BOOT_SPOOF` | off | Adds parameters to the kernel's built-in command line that report a locked bootloader and a verified (green) boot. See [Boot state spoof](#boot-state-spoof) |
 | `STOCK_VERSION` | empty | With `STOCK_NAME`: a stock `Linux version …` line, or just a release suffix, to copy from |
 | `PRERELEASE` | on | Publishes a pre-release; off publishes a full release marked Latest |
 | `BOOT_TEST` | `strict` | Boots each kernel in QEMU and checks its features. `strict` fails the build and leaves that kernel out of the release, `warn` only reports a failure, `off` skips it |

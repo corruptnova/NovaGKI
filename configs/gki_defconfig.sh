@@ -123,6 +123,21 @@ if [ "$NH" = "true" ]; then
   apply_config "$WORKDIR/configs/nethunter.config" "$DEFCONFIG"
 fi
 
+# Adds the parameters in configs/bootspoof.cmdline to the end of GKI's own
+# built-in command line. Setting CONFIG_CMDLINE to them alone would drop GKI's
+# (bootconfig among them, without which Android can't boot). build.sh checks
+# the result in .config against BOOT_SPOOF_CMDLINE.
+if [ "${BOOT_SPOOF:-false}" = "true" ]; then
+  spoof_params=$(grep -v '^[[:space:]]*\(#\|$\)' "$WORKDIR/configs/bootspoof.cmdline" | xargs)
+  gki_cmdline=$(sed -n 's/^CONFIG_CMDLINE="\(.*\)"$/\1/p' "$DEFCONFIG" | tail -n 1)
+  BOOT_SPOOF_CMDLINE="${gki_cmdline:+$gki_cmdline }$spoof_params"
+  echo "🫥 Adding verified-boot parameters to the built-in command line: $spoof_params"
+  cat >> "$DEFCONFIG" <<EOF
+CONFIG_CMDLINE="$BOOT_SPOOF_CMDLINE"
+CONFIG_CMDLINE_EXTEND=y
+EOF
+fi
+
 if [ "$KSU_COMPAT" != "true" ]; then
   echo "🔧 Disable useless debugging configs for performance and resources"
   cat >> $DEFCONFIG <<EOF
