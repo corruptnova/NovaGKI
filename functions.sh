@@ -441,6 +441,58 @@ install_sukisu_nova() {
   success "SukiSU Nova $(git -C "$dir" describe --tags --always 2>/dev/null) ($ref) at $commit"
 }
 
+# CONFIG_KPM=y only builds SukiSU Nova's KPM bridge into the kernel. The bridge
+# probes for a KernelPatch runtime (a hooked __arm64_sys_truncate that answers
+# a magic supercall); without it the manager reports KPM as unsupported. That
+# runtime is embedded by patching the built Image with SukiSU's patch_linux,
+# which reads ./Image and writes ./oImage in its working directory. Pinned to a
+# SukiSU-Nova release with a sha256 check. The patcher's kpimg has to match the
+# KPM ABI the manager expects, so it's overridable: set KPM_PATCHER_URL (and
+# KPM_PATCHER_SHA256, or leave it empty to skip the check) to use another.
+KPM_PATCHER_URL="${KPM_PATCHER_URL-https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases/download/0.14.0/patch_linux}"
+KPM_PATCHER_SHA256="${KPM_PATCHER_SHA256-5b4984fbe7771925542d27b159278184cf3ce5064dafb751f8a2fb073b922b3f}"
+
+# Patch the KPM runtime into the kernel image at $1, in place. A patched image
+# is entered by a real Android bootloader, not QEMU's -kernel, so the boot test
+# runs on the unpatched image and only the installer's copy is patched.
+patch_image_kpm() {
+  local image="$1" dir="$WORKDIR/kpm"
+
+  if [ ! -s "$image" ]; then
+    error "KPM: no image to patch at $image"
+    return 1
+  fi
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  log "Patching KPM into the kernel image with $(simplify_gh_url "$KPM_PATCHER_URL")"
+  if ! curl -fsSL "$KPM_PATCHER_URL" -o "$dir/patch_linux"; then
+    error "KPM: couldn't download patch_linux from $KPM_PATCHER_URL"
+    return 1
+  fi
+  if [ -n "$KPM_PATCHER_SHA256" ]; then
+    if ! printf '%s  %s\n' "$KPM_PATCHER_SHA256" "$dir/patch_linux" | sha256sum -c - >/dev/null 2>&1; then
+      error "KPM: patch_linux sha256 is $(sha256sum "$dir/patch_linux" | cut -d' ' -f1), expected $KPM_PATCHER_SHA256. If you set a custom KPM_PATCHER_URL, set KPM_PATCHER_SHA256 to match or leave it empty to skip the check."
+      return 1
+    fi
+  else
+    warning "KPM: not verifying patch_linux (KPM_PATCHER_SHA256 is empty)"
+  fi
+  chmod +x "$dir/patch_linux"
+  cp "$image" "$dir/Image"
+  # patch_linux reads ./Image and writes ./oImage; no arguments
+  if ! ( cd "$dir" && ./patch_linux ); then
+    error "KPM: patch_linux failed"
+    return 1
+  fi
+  if [ ! -s "$dir/oImage" ] || cmp -s "$dir/Image" "$dir/oImage"; then
+    error "KPM: patch_linux produced no patched image"
+    return 1
+  fi
+  cp "$dir/oImage" "$image"
+  rm -rf "$dir"
+  success "KPM: patched the installer's kernel image ($(du -h "$image" | cut -f1))"
+}
+
 # FinaSU's Kbuild defaults to stock KernelSU's manager signature, so the
 # FinaSU manager would report the driver as unavailable. Read the signing
 # certificate of the latest FinaSU release APK and export it as

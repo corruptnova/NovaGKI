@@ -758,6 +758,13 @@ if [ ! -f "$KERNEL_IMAGE" ];then
   exit 1
 fi
 cp "$KERNEL_IMAGE" .
+# SukiSU Nova KPM: the kernel carries the KPM bridge (CONFIG_KPM=y), but the
+# manager only sees KPM once the image is patched with KernelPatch. Patch the
+# installer's copy here; $KERNEL_IMAGE in $OUTDIR stays unpatched for the boot
+# test, since a KernelPatch image boots from a real bootloader, not QEMU.
+if grep -qx 'CONFIG_KPM=y' "$OUTDIR/.config"; then
+  patch_image_kpm "$PWD/Image" || exit 1
+fi
 zip -r9 "$WORKDIR/$AK3_ZIP_NAME" ./*
 cd $OLDPWD
 

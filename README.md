@@ -86,7 +86,7 @@ Add `--suspend` to also check that the phone still suspends. The exit status is 
 
 **Root**
 - **FinaSU + SuSFS variant (new):** works with the official FinaSU manager app, with SuSFS inline hooks and preinit.
-- **SukiSU Nova + SuSFS variant (new):** SukiSU Nova's `builtin` branch, which carries SuSFS's KernelSU side, with SuSFS inline hooks and KPM. Works with the official SukiSU Nova manager app.
+- **SukiSU Nova + SuSFS variant (new):** SukiSU Nova's `builtin` branch, which carries SuSFS's KernelSU side, with SuSFS inline hooks and KPM. Works with the official SukiSU Nova manager app. KPM needs the built kernel image patched with [KernelPatch](https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch) (`CONFIG_KPM=y` only adds the bridge the manager talks to); the build patches the installer's copy of the image after compiling. The QEMU boot test runs on the unpatched image, because a KernelPatch image is entered by the Android bootloader, not QEMU's direct kernel boot.
 - **BakaSU SELinux types:** the types BakaSU injects (`ksu`, `ksu_file` and module types) are registered with SuSFS, so SELinux context probes such as Duck Detector's can't confirm them.
 
 **Kernel source and compatibility**
@@ -203,6 +203,8 @@ To check that GitHub's runners can reach a source on another server, and get a c
 | `FINASU_REF` | FinaSU branch or tag to build (default `dev`) |
 | `RTW88_REF` | rtw88 branch, tag or commit to build, from [corruptnova/rtw88](https://github.com/corruptnova/rtw88) (default `master`) |
 | `SUKISU_NOVA_REF` | SukiSU Nova branch, tag or commit to build (default `builtin`, which has SuSFS). Its source is only on its [self-hosted server](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU): the GitHub copy is out of date, so a build that can't reach the server fails |
+| `KPM_PATCHER_URL` | The `patch_linux` build that embeds KPM into a SukiSU Nova image (default: the pinned [SukiSU-Nova release](https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases)). Change it if the manager reports KPM unsupported because its kpimg ABI differs |
+| `KPM_PATCHER_SHA256` | Expected sha256 of `KPM_PATCHER_URL` (default matches it). Set it to match a custom URL, or empty to skip the check |
 | `FINASU_CERT_SIZE`, `FINASU_CERT_HASH` | Manager certificate to trust; skips the APK download |
 | `KMI_STRICT=true` or `false` | Whether a changed or missing symbol that vendor modules use fails the build. Default: on for every line |
 
