@@ -383,6 +383,7 @@ def build_release_body():
 		"autofdo": os.environ.get("AUTOFDO_INPUT", ""),
 		"hardening": os.environ.get("HARDENING_INPUT", ""),
 		"boot_spoof": os.environ.get("BOOT_SPOOF_INPUT", ""),
+		"kpm": os.environ.get("KPM_INPUT", ""),
 		"stock_name": os.environ.get("STOCK_NAME_INPUT", ""),
 		"test": os.environ.get("TEST_INPUT", ""),
 	}
@@ -413,9 +414,14 @@ def build_release_body():
 		else ""
 	)
 	if has_sukisu:
+		kpm_clause = (
+			"and have KPM (the image is patched with KernelPatch)"
+			if inputs["kpm"] == "true"
+			else "KPM module loading is off in these builds (rebuild with the KPM option to patch it in)"
+		)
 		finasu_note += (
 			f"**SukiSU Nova builds** need the official [SukiSU Nova manager]({SUKISU_NOVA_WEB}/releases) "
-			"(the kernel rejects other builds of it), and have KPM.\n\n"
+			f"(the kernel rejects other builds of it); {kpm_clause}.\n\n"
 		)
 	if has_compat:
 		pick_advice = "**Not sure? Use a `Compat` variant first**: it fixes most boot issues."

@@ -444,19 +444,27 @@ install_sukisu_nova() {
 # CONFIG_KPM=y only builds SukiSU Nova's KPM bridge into the kernel. The bridge
 # probes for a KernelPatch runtime (a hooked __arm64_sys_truncate that answers
 # a magic supercall); without it the manager reports KPM as unsupported. That
-# runtime is embedded by patching the built Image with SukiSU's patch_linux,
-# which reads ./Image and writes ./oImage in its working directory. Pinned to a
-# SukiSU-Nova release with a sha256 check. The patcher's kpimg has to match the
-# KPM ABI the manager expects, so it's overridable: set KPM_PATCHER_URL (and
-# KPM_PATCHER_SHA256, or leave it empty to skip the check) to use another.
-KPM_PATCHER_URL="${KPM_PATCHER_URL-https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases/download/0.14.0/patch_linux}"
-KPM_PATCHER_SHA256="${KPM_PATCHER_SHA256-5b4984fbe7771925542d27b159278184cf3ce5064dafb751f8a2fb073b922b3f}"
+# runtime is injected by patching the built Image with KernelPatch.
+#
+# We use the standalone kptools (the patch tool) with a separate kpimg (the
+# runtime) rather than the all-in-one patch_linux: current patch_linux builds
+# embed an empty 16-byte, version-0 kpimg (a CMake defect, SukiSU_patch#15), so
+# they boot-loop the kernel. kptools + the release's own kpimg carry a real
+# runtime (version != 0). Pinned to a SukiSU-Nova release with sha256 checks; the
+# kpimg has to match the KPM ABI the manager expects, so each piece is
+# overridable: set KPTOOLS_URL / KPIMG_URL (and the matching *_SHA256, or leave a
+# sha empty to skip that check) to use another.
+KPM_PATCHER_BASE="https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases/download/0.14.0"
+KPTOOLS_URL="${KPTOOLS_URL-$KPM_PATCHER_BASE/kptools-linux}"
+KPTOOLS_SHA256="${KPTOOLS_SHA256-a6b912ca964d35427d7fbcd87273abac604970e9746fa0613362be971f07259d}"
+KPIMG_URL="${KPIMG_URL-$KPM_PATCHER_BASE/kpimg}"
+KPIMG_SHA256="${KPIMG_SHA256-ab020f31ca1c058603917e46d8a6691fbce0dd5cdc135a9cd8dc780e89472716}"
 
 # Patch the KPM runtime into the kernel image at $1, in place. A patched image
 # is entered by a real Android bootloader, not QEMU's -kernel, so the boot test
 # runs on the unpatched image and only the installer's copy is patched.
 patch_image_kpm() {
-  local image="$1" dir="$WORKDIR/kpm"
+  local image="$1" dir="$WORKDIR/kpm" ver added
 
   if [ ! -s "$image" ]; then
     error "KPM: no image to patch at $image"
@@ -464,33 +472,52 @@ patch_image_kpm() {
   fi
   rm -rf "$dir"
   mkdir -p "$dir"
-  log "Patching KPM into the kernel image with $(simplify_gh_url "$KPM_PATCHER_URL")"
-  if ! curl -fsSL "$KPM_PATCHER_URL" -o "$dir/patch_linux"; then
-    error "KPM: couldn't download patch_linux from $KPM_PATCHER_URL"
+  log "Patching KPM into the kernel image with $(simplify_gh_url "$KPTOOLS_URL")"
+  if ! curl -fsSL "$KPTOOLS_URL" -o "$dir/kptools"; then
+    error "KPM: couldn't download kptools from $KPTOOLS_URL"
     return 1
   fi
-  if [ -n "$KPM_PATCHER_SHA256" ]; then
-    if ! printf '%s  %s\n' "$KPM_PATCHER_SHA256" "$dir/patch_linux" | sha256sum -c - >/dev/null 2>&1; then
-      error "KPM: patch_linux sha256 is $(sha256sum "$dir/patch_linux" | cut -d' ' -f1), expected $KPM_PATCHER_SHA256. If you set a custom KPM_PATCHER_URL, set KPM_PATCHER_SHA256 to match or leave it empty to skip the check."
-      return 1
-    fi
-  else
-    warning "KPM: not verifying patch_linux (KPM_PATCHER_SHA256 is empty)"
+  if ! curl -fsSL "$KPIMG_URL" -o "$dir/kpimg"; then
+    error "KPM: couldn't download kpimg from $KPIMG_URL"
+    return 1
   fi
-  chmod +x "$dir/patch_linux"
+  if [ -n "$KPTOOLS_SHA256" ] && ! printf '%s  %s\n' "$KPTOOLS_SHA256" "$dir/kptools" | sha256sum -c - >/dev/null 2>&1; then
+    error "KPM: kptools sha256 is $(sha256sum "$dir/kptools" | cut -d' ' -f1), expected $KPTOOLS_SHA256. Set KPTOOLS_SHA256 to match a custom KPTOOLS_URL, or leave it empty to skip the check."
+    return 1
+  fi
+  if [ -n "$KPIMG_SHA256" ] && ! printf '%s  %s\n' "$KPIMG_SHA256" "$dir/kpimg" | sha256sum -c - >/dev/null 2>&1; then
+    error "KPM: kpimg sha256 is $(sha256sum "$dir/kpimg" | cut -d' ' -f1), expected $KPIMG_SHA256. Set KPIMG_SHA256 to match a custom KPIMG_URL, or leave it empty to skip the check."
+    return 1
+  fi
+  chmod +x "$dir/kptools"
+  # Guard against the empty-kpimg bug (SukiSU_patch#15): a real kpimg reports a
+  # non-zero hex version, an empty or placeholder one errors or reports 0. Refuse
+  # to patch with it rather than ship a boot-looping image.
+  ver=$( "$dir/kptools" -v -k "$dir/kpimg" 2>/dev/null | tr -d '[:space:]' )
+  if ! printf '%s' "$ver" | grep -qiE '^0*[1-9a-f][0-9a-f]*$'; then
+    error "KPM: kpimg from $KPIMG_URL has no valid non-zero version (got '${ver:-none}') - it would boot-loop. Refusing to patch. Point KPIMG_URL/KPIMG_SHA256 at a good kpimg."
+    return 1
+  fi
+  log "KPM: kpimg version 0x$ver"
   cp "$image" "$dir/Image"
-  # patch_linux reads ./Image and writes ./oImage; no arguments
-  if ! ( cd "$dir" && ./patch_linux ); then
-    error "KPM: patch_linux failed"
+  if ! ( cd "$dir" && ./kptools -p -i ./Image -k ./kpimg -o ./oImage ); then
+    error "KPM: kptools patch failed"
     return 1
   fi
   if [ ! -s "$dir/oImage" ] || cmp -s "$dir/Image" "$dir/oImage"; then
-    error "KPM: patch_linux produced no patched image"
+    error "KPM: kptools produced no patched image"
+    return 1
+  fi
+  # A real patch appends the kpimg (~290 KB). A trivial delta means it silently
+  # wrote a placeholder - don't ship that.
+  added=$(( $(stat -c%s "$dir/oImage") - $(stat -c%s "$dir/Image") ))
+  if [ "$added" -lt 102400 ]; then
+    error "KPM: patched image only grew by $added bytes (expected the ~290 KB kpimg) - refusing to ship a likely boot-looping image."
     return 1
   fi
   cp "$dir/oImage" "$image"
   rm -rf "$dir"
-  success "KPM: patched the installer's kernel image ($(du -h "$image" | cut -f1))"
+  success "KPM: patched the installer's kernel image (kpimg 0x$ver, +$((added / 1024)) KB)"
 }
 
 # FinaSU's Kbuild defaults to stock KernelSU's manager signature, so the

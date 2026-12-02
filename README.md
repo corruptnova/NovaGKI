@@ -39,7 +39,7 @@ Each release has one zip per variant for each kernel line, named `NovaGKI-<varia
 | **BakaSU+SuSFS** | [BakaSU](https://github.com/Baka-SU/BakaSU) | [BakaSU manager](https://github.com/Baka-SU/BakaSU) | Built in when the release notes list it as enabled |
 | **SukiSU-Nova+SuSFS** | [SukiSU Nova](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU) (its `builtin` branch, which has SuSFS) | [SukiSU Nova manager](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/releases) | Built in when the release notes list it as enabled |
 
-All of them include SuSFS v2.4.0, Baseband Guard, NTSync, BBRv3 and the hardening and hiding changes below. Only SukiSU Nova has KPM, which it turns on by default.
+All of them include SuSFS v2.4.0, Baseband Guard, NTSync, BBRv3 and the hardening and hiding changes below. Only SukiSU Nova has KPM; it is off by default and enabled with the `KPM` build option (the patched image needs flash-testing on your device first).
 
 Releases are named `vYY.MM.DD-rN` on the [Releases](../../releases) page. Tested builds are full releases (the one marked Latest); test builds are pre-releases. `N` counts up from the highest release there is, so it only skips the numbers of pre-releases that were deleted.
 
@@ -86,7 +86,7 @@ Add `--suspend` to also check that the phone still suspends. The exit status is 
 
 **Root**
 - **FinaSU + SuSFS variant (new):** works with the official FinaSU manager app, with SuSFS inline hooks and preinit.
-- **SukiSU Nova + SuSFS variant (new):** SukiSU Nova's `builtin` branch, which carries SuSFS's KernelSU side, with SuSFS inline hooks and KPM. Works with the official SukiSU Nova manager app. KPM needs the built kernel image patched with [KernelPatch](https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch) (`CONFIG_KPM=y` only adds the bridge the manager talks to); the build patches the installer's copy of the image after compiling. The QEMU boot test runs on the unpatched image, because a KernelPatch image is entered by the Android bootloader, not QEMU's direct kernel boot.
+- **SukiSU Nova + SuSFS variant (new):** SukiSU Nova's `builtin` branch, which carries SuSFS's KernelSU side, with SuSFS inline hooks and KPM. Works with the official SukiSU Nova manager app. `CONFIG_KPM=y` only builds the bridge the manager talks to; the manager enables KPM only once the kernel image is patched with [KernelPatch](https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch). That patch is **off by default** and turned on with the `KPM` build option, because a KernelPatch image is entered by the Android bootloader rather than QEMU's direct kernel boot, so the boot test can't verify it — flash-test it on your device first. When on, the build patches the installer's copy of the image with `kptools` and a separate `kpimg` (not the all-in-one `patch_linux`, whose bundled kpimg is empty in current builds and boot-loops — [SukiSU_patch#15](https://github.com/SukiSU-Nova/SukiSU_patch/issues/15)), checks the kpimg has a real version first, and leaves the boot-tested image in `$OUTDIR` unpatched.
 - **BakaSU SELinux types:** the types BakaSU injects (`ksu`, `ksu_file` and module types) are registered with SuSFS, so SELinux context probes such as Duck Detector's can't confirm them.
 
 **Kernel source and compatibility**
@@ -186,6 +186,7 @@ Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** (
 | `HARDENING` | on | KMI-safe hardening |
 | `STOCK_NAME` | off | Reports a stock GKI-style kernel release |
 | `BOOT_SPOOF` | off | Adds parameters to the kernel's built-in command line that report a locked bootloader and a verified (green) boot. See [Boot state spoof](#boot-state-spoof) |
+| `KPM` | off | SukiSU Nova only: patch the image with KernelPatch so the manager enables KPM module loading. A patched image boots only from a real bootloader, not the QEMU test, so flash-test it on your device before relying on it |
 | `STOCK_VERSION` | empty | With `STOCK_NAME`: a stock `Linux version …` line, or just a release suffix, to copy from |
 | `PRERELEASE` | on | Publishes a pre-release; off publishes a full release marked Latest |
 | `BOOT_TEST` | `strict` | Boots each kernel in QEMU and checks its features. `strict` fails the build and leaves that kernel out of the release, `warn` only reports a failure, `off` skips it |
@@ -203,8 +204,10 @@ To check that GitHub's runners can reach a source on another server, and get a c
 | `FINASU_REF` | FinaSU branch or tag to build (default `dev`) |
 | `RTW88_REF` | rtw88 branch, tag or commit to build, from [corruptnova/rtw88](https://github.com/corruptnova/rtw88) (default `master`) |
 | `SUKISU_NOVA_REF` | SukiSU Nova branch, tag or commit to build (default `builtin`, which has SuSFS). Its source is only on its [self-hosted server](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU): the GitHub copy is out of date, so a build that can't reach the server fails |
-| `KPM_PATCHER_URL` | The `patch_linux` build that embeds KPM into a SukiSU Nova image (default: the pinned [SukiSU-Nova release](https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases)). Change it if the manager reports KPM unsupported because its kpimg ABI differs |
-| `KPM_PATCHER_SHA256` | Expected sha256 of `KPM_PATCHER_URL` (default matches it). Set it to match a custom URL, or empty to skip the check |
+| `KPTOOLS_URL` | The `kptools` patch tool that injects KPM into a SukiSU Nova image (default: the pinned [SukiSU-Nova release](https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases)) |
+| `KPTOOLS_SHA256` | Expected sha256 of `KPTOOLS_URL` (default matches it). Set it to match a custom URL, or empty to skip the check |
+| `KPIMG_URL` | The `kpimg` runtime `kptools` embeds (default: the pinned SukiSU-Nova release). Change it (with `KPIMG_SHA256`) if the manager reports KPM unsupported because its kpimg ABI differs |
+| `KPIMG_SHA256` | Expected sha256 of `KPIMG_URL` (default matches it). Set it to match a custom URL, or empty to skip the check |
 | `FINASU_CERT_SIZE`, `FINASU_CERT_HASH` | Manager certificate to trust; skips the APK download |
 | `KMI_STRICT=true` or `false` | Whether a changed or missing symbol that vendor modules use fails the build. Default: on for every line |
 

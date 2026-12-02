@@ -526,7 +526,7 @@ if [ "$KSU" = "SSU" ]; then
       exit 1
     fi
   done
-  success "SukiSU Nova options present: ${SSU_REQUIRED[*]} (KPM: $(grep -qx 'CONFIG_KPM=y' "$OUTDIR/.config" && echo on || echo off))"
+  success "SukiSU Nova options present: ${SSU_REQUIRED[*]} (KPM bridge: $(grep -qx 'CONFIG_KPM=y' "$OUTDIR/.config" && echo on || echo off), image patch: $([ "${KPM:-false}" = "true" ] && echo on || echo off))"
 fi
 
 if [ "${BOOT_SPOOF:-false}" = "true" ]; then
@@ -758,11 +758,13 @@ if [ ! -f "$KERNEL_IMAGE" ];then
   exit 1
 fi
 cp "$KERNEL_IMAGE" .
-# SukiSU Nova KPM: the kernel carries the KPM bridge (CONFIG_KPM=y), but the
-# manager only sees KPM once the image is patched with KernelPatch. Patch the
-# installer's copy here; $KERNEL_IMAGE in $OUTDIR stays unpatched for the boot
-# test, since a KernelPatch image boots from a real bootloader, not QEMU.
-if grep -qx 'CONFIG_KPM=y' "$OUTDIR/.config"; then
+# SukiSU Nova KPM (opt-in via KPM=true): the kernel always carries the KPM bridge
+# (CONFIG_KPM=y), but the manager only enables KPM once the image is patched with
+# KernelPatch. A patched image can only be verified by booting on a real device
+# (QEMU can't run it), so patching is off by default - enable KPM and flash-test
+# before relying on it. Patch the installer's copy here; $KERNEL_IMAGE in $OUTDIR
+# stays unpatched for the boot test, which runs on a real bootloader's territory.
+if [ "${KPM:-false}" = "true" ] && grep -qx 'CONFIG_KPM=y' "$OUTDIR/.config"; then
   patch_image_kpm "$PWD/Image" || exit 1
 fi
 zip -r9 "$WORKDIR/$AK3_ZIP_NAME" ./*
