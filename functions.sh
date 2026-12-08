@@ -1616,16 +1616,87 @@ build_and_install_pahole() {
     return 0
 }
 
+# Upstream 5.10.276 and 5.15.227 made vfs_statx() check vfs_getattr()'s error
+# before using its result ("if (error) goto out_path;"). SuSFS's vfs_statx hunk
+# (KernelSU's su-compat stat hook, and the sus_kstat check right after
+# vfs_getattr) still has the old context, so it's rejected and those hooks were
+# left out of the kernel. Rebase SuSFS's own rejected hunk onto the new
+# context, so it stays whatever SuSFS ships, and apply it: its sus_kstat check
+# then runs after the error check, where the result is valid. Hunks it can't
+# place stay in the .rej for apply_susfs_patches to report.
+fix_susfs_vfs_statx_getattr_check() {
+    local rej="fs/stat.c.rej" fix="fs/stat.c.statx-fix" keep="fs/stat.c.rej-keep" n
+
+    [ -f "$rej" ] || return 0
+    n=$(python3 - "$rej" "$fix" "$keep" <<'PY'
+import re, sys
+rej, fix, keep = sys.argv[1:4]
+lines = open(rej).read().split("\n")
+if lines and lines[-1] == "":
+    lines.pop()
+head, hunks = lines[:2], []
+for l in lines[2:]:
+    if l.startswith("@@ "):
+        hunks.append([l])
+    elif hunks:
+        hunks[-1].append(l)
+getattr_line = " \terror = vfs_getattr(&path, stat, request_mask, flags);"
+moved, kept = [], []
+for h in hunks:
+    if getattr_line not in h:
+        kept.append(h)
+        continue
+    i = h.index(getattr_line)
+    h[i + 1:i + 1] = [" \tif (error)", " \t\tgoto out_path;"]
+    m = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$", h[0])
+    old, new = int(m.group(2) or 1) + 2, int(m.group(4) or 1) + 2
+    h[0] = f"@@ -{m.group(1)},{old} +{m.group(3)},{new} @@{m.group(5)}"
+    moved.append(h)
+for path, hs in ((fix, moved), (keep, kept)):
+    if hs:
+        open(path, "w").write("\n".join(head + [l for h in hs for l in h]) + "\n")
+print(len(moved))
+PY
+) || { warning "SuSFS: couldn't read $rej to rebase its vfs_statx hunk"; return 0; }
+
+    if [ "${n:-0}" -eq 0 ]; then
+        rm -f "$fix" "$keep"
+        return 0
+    fi
+    if patch -p0 --fuzz=0 --dry-run --no-backup-if-mismatch -s < "$fix" >/dev/null 2>&1 &&
+        patch -p0 --fuzz=0 --no-backup-if-mismatch -s < "$fix"; then
+        if [ -f "$keep" ]; then mv "$keep" "$rej"; else rm -f "$rej"; fi
+        success "SuSFS: applied its vfs_statx hook on this kernel's vfs_getattr() error check"
+    else
+        warning "SuSFS: its vfs_statx hunk doesn't apply on this kernel's vfs_statx() either"
+        rm -f "$keep"
+    fi
+    rm -f "$fix"
+    return 0
+}
+
 apply_susfs_patches() {
+    local rej_before rej_left
+
     log "Applying SUSFS patches"
 
     cp -R $SUSFS_PATCHES/fs/* ./fs
     cp -R $SUSFS_PATCHES/include/linux/* ./include/linux/
 
+    rej_before="$(find . -name '*.rej' -not -path './.git/*' | sort)"
     if ! patch -p1 --fuzz=3 < "$SUSFS_PATCHES/50_add_susfs_in_${SUSFS_PATCH}.patch"; then
         if [ "$KERNEL_KMI" = "android13-5.15" ]; then
             fix_namespace_susfs_mount
         fi
+        fix_susfs_vfs_statx_getattr_check
+    fi
+
+    # Whatever's still rejected is a SuSFS hook this kernel is built without:
+    # say so in the run's summary instead of only in the patch output
+    rej_left="$(comm -13 <(printf '%s\n' "$rej_before") <(find . -name '*.rej' -not -path './.git/*' | sort) | sed 's#^\./##' | xargs)"
+    if [ -n "$rej_left" ]; then
+        warning "SuSFS: patch hunks still rejected, so missing from this kernel: $rej_left"
+        echo "::warning::SuSFS: patch hunks didn't apply on $GKI_LINE and are missing from the kernel ($rej_left)"
     fi
 
     if [ "$KERNEL_VERSION" = "6.12" ]; then
