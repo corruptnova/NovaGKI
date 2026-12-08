@@ -204,6 +204,7 @@ To check that GitHub's runners can reach a source on another server, and get a c
 | `FINASU_REF` | FinaSU branch or tag to build (default `dev`) |
 | `RTW88_REF` | rtw88 branch, tag or commit to build, from [corruptnova/rtw88](https://github.com/corruptnova/rtw88) (default `master`) |
 | `SUKISU_NOVA_REF` | SukiSU Nova branch, tag or commit to build (default `builtin`, which has SuSFS). Its source is only on its [self-hosted server](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU): the GitHub copy is out of date, so a build that can't reach the server fails |
+| `SUKISU_NOVA_CLONE_WAITS` | Seconds to wait between tries when SukiSU Nova's server fails the clone (default `30 60 120 180 240 300`: 7 tries over about 15 minutes; empty for a single try). A clone that stalls below 1 KB/s for 2 minutes counts as a failed try |
 | `KPTOOLS_URL` | The `kptools` patch tool that injects KPM into a SukiSU Nova image (default: the pinned [SukiSU-Nova release](https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases)) |
 | `KPTOOLS_SHA256` | Expected sha256 of `KPTOOLS_URL` (default matches it). Set it to match a custom URL, or empty to skip the check |
 | `KPIMG_URL` | The `kpimg` runtime `kptools` embeds (default: the pinned SukiSU-Nova release). Change it (with `KPIMG_SHA256`) if the manager reports KPM unsupported because its kpimg ABI differs |

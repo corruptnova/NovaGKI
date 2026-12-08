@@ -358,9 +358,43 @@ install_ksu() {
 SUKISU_NOVA_URL="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
 SUKISU_NOVA_WEB="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
 
+# The server's outages can outlast a quick retry: in run 47 it answered every
+# clone with HTTP 500 from 19:06 to at least 19:47 UTC (17:13 and 18:03 had
+# worked), and android14-5.15-SSU and 6.1-SSU gave up after 25 tries in two
+# minutes. So wait longer between tries: 30s, then 1, 2, 3, 4 and 5 minutes,
+# 7 tries over about 15 minutes. SUKISU_NOVA_CLONE_WAITS sets the waits
+# (seconds, space-separated; empty for a single try).
+SUKISU_NOVA_CLONE_WAITS="${SUKISU_NOVA_CLONE_WAITS-30 60 120 180 240 300}"
+
+# Clone SukiSU Nova from $1 to $2, waiting between tries while the server fails
 clone_sukisu_nova() {
-  rm -rf "$2"
-  git clone -q "$1" "$2"
+  local url="$1" dir="$2" attempt=1 total wait waited=0
+  local -a waits
+  read -ra waits <<< "$SUKISU_NOVA_CLONE_WAITS"
+  total=$((${#waits[@]} + 1))
+
+  while :; do
+    rm -rf "$dir"
+    # command git: the git() wrapper would add 5 tries a few seconds apart.
+    # A transfer below 1 KB/s for 2 minutes is a stall: fail it and try again
+    # rather than wait for the job to time out.
+    if command git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=120 clone -q "$url" "$dir"; then
+      if [ "$attempt" -gt 1 ]; then
+        success "SukiSU Nova: cloned on try $attempt/$total, after ${waited}s of waiting"
+      fi
+      return 0
+    fi
+    [ "$attempt" -ge "$total" ] && break
+    wait="${waits[attempt - 1]}"
+    [[ "$wait" =~ ^[0-9]+$ ]] || wait=60
+    warning "SukiSU Nova: its server didn't give the clone (try $attempt/$total), trying again in ${wait}s"
+    sleep "$wait"
+    waited=$((waited + wait))
+    attempt=$((attempt + 1))
+  done
+  rm -rf "$dir"
+  error "SukiSU Nova: the clone failed ($total tries, ${waited}s of waiting)"
+  return 1
 }
 
 # SukiSU Nova (since a73ac1b, 28 Nov 2026) picks avc_has_perm()'s
@@ -420,7 +454,7 @@ install_sukisu_nova() {
   local ref="$1" dir="$PWD/KernelSU" drivers="$PWD/drivers" commit
 
   log "Installing SukiSU Nova from $SUKISU_NOVA_URL | $ref"
-  if ! retry clone_sukisu_nova "$SUKISU_NOVA_URL" "$dir"; then
+  if ! clone_sukisu_nova "$SUKISU_NOVA_URL" "$dir"; then
     error "Couldn't clone SukiSU Nova from $SUKISU_NOVA_URL (its GitHub copy is out of date, so there's no fallback)"
     return 1
   fi
