@@ -1221,6 +1221,63 @@ adapt_rtw88_to_deflink() {
     success "rtw88: using the sta->deflink API backported to this $KERNEL_VERSION kernel ($(grep -l 'NovaGKI: this kernel has sta->deflink' "$dir"/*.c "$dir"/*.h | wc -l) files)"
 }
 
+# lwfinger's rtw88 uses two newer kernel APIs without a version check, and the
+# 5.10 and 5.15 lines have neither:
+# - usb.c calls ieee80211_purge_tx_queue(). The 6.1+ lines' mac80211 exports
+#   it; 5.10's and 5.15's keep it internal, so modpost fails ("undefined!").
+#   Call a copy of its body instead, on the ieee80211_free_txskb() they export.
+# - main.c calls the 2-argument device_get_mac_address() of Linux 5.16+, which
+#   returns 0 on success. The older one also takes the buffer length and
+#   returns the buffer, or NULL without an address. 5.15 builds as C11, where
+#   the call is an error. 5.10 builds as C89 with KCFLAGS=-w, which compiled it
+#   silently as an implicit int function: a garbage length, and the success
+#   check backwards. Call a wrapper with the new behaviour instead.
+# Each is detected from the tree, not the version, so a backport is used as is.
+adapt_rtw88_to_old_kernels() {
+    local dir="drivers/net/wireless/realtek/rtw88" compat="" applied=() n
+
+    if ! grep -qE 'EXPORT_SYMBOL(_GPL)?\(ieee80211_purge_tx_queue\)' net/mac80211/*.c 2>/dev/null; then
+        sed -i -E 's/\bieee80211_purge_tx_queue\(/rtw_compat_purge_tx_queue(/g' "$dir"/*.c
+        compat+='
+/* NovaGKI: this mac80211 doesn'"'"'t export ieee80211_purge_tx_queue(); its body */
+static inline void rtw_compat_purge_tx_queue(struct ieee80211_hw *hw,
+					     struct sk_buff_head *skbs)
+{
+	struct sk_buff *skb;
+
+	while ((skb = __skb_dequeue(skbs)))
+		ieee80211_free_txskb(hw, skb);
+}
+'
+        applied+=("ieee80211_purge_tx_queue")
+    fi
+
+    if grep -qE 'void \*device_get_mac_address\(struct device \*dev, char \*addr, int alen\)' include/linux/property.h 2>/dev/null; then
+        sed -i -E 's/\bdevice_get_mac_address\(/rtw_compat_device_get_mac_address(/g' "$dir"/*.c
+        compat+='
+/* NovaGKI: this kernel has the pre-5.16 device_get_mac_address(), which takes
+ * the buffer length and returns the buffer, or NULL without an address
+ */
+#include <linux/property.h>
+static inline int rtw_compat_device_get_mac_address(struct device *dev, char *addr)
+{
+	return device_get_mac_address(dev, addr, ETH_ALEN) ? 0 : -ENOENT;
+}
+'
+        applied+=("device_get_mac_address")
+    fi
+
+    [ -z "$compat" ] && return 0
+    # Before main.h's closing include guard; every rtw88 source includes it
+    n=$(grep -n '^#endif' "$dir/main.h" | tail -1 | cut -d: -f1)
+    if [ -z "$n" ]; then
+        error "rtw88: no include guard at the end of $dir/main.h to add the compat helpers before"
+        return 1
+    fi
+    printf '%s' "$compat" | sed -i "$((n - 1))r /dev/stdin" "$dir/main.h"
+    success "rtw88: using compat helpers for ${applied[*]} on this $KERNEL_VERSION kernel"
+}
+
 # Download a +archive tarball from Gitiles (android.googlesource.com) to $2.
 # Gitiles builds the tarball while it sends it and can end the transfer early
 # without an error, so curl succeeds with a cut-off file: r41's 6.12 BSU job

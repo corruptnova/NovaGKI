@@ -244,6 +244,7 @@ if [ "$NH" = "true" ] && [ "$No_DS" = "false" ]; then
   apply_patch_file "$NH_PATCH"
   install_rtw88 "$RTW88_REPO" "$RTW88_REF" || exit 1
   adapt_rtw88_to_deflink
+  adapt_rtw88_to_old_kernels || exit 1
 
   if kernel_version_lt "$KERNEL_VERSION" "6.1"; then
     apply_patch_file "$KERNEL_PATCHES/nethunter/0001-wifi-rtw88-rtw8723x-avoid-shared-loop-variable-name-.patch"

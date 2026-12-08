@@ -144,7 +144,7 @@ Add `--suspend` to also check that the phone still suspends. The exit status is 
 
 **Optional features** (the release notes list which ones a release includes)
 - **DroidSpaces:** Linux containers (SysV IPC, namespaces, devtmpfs, netfilter for UFW and Fail2ban)
-- **NetHunter:** monitor mode and packet injection, Realtek rtw88 and other USB Wi-Fi drivers, Bluetooth HCI, SDR. Wireless drivers built as modules ship as a separate `WirelessKSU` module zip. The rtw88 driver comes from [our fork](https://github.com/corruptnova/rtw88) of [lwfinger/rtw88](https://github.com/lwfinger/rtw88), built in the tree with the Kconfig and Makefile in `kernel-patches/nethunter/rtw88`.
+- **NetHunter:** monitor mode and packet injection, Realtek rtw88 and other USB Wi-Fi drivers, Bluetooth HCI, SDR. Wireless drivers built as modules ship as a separate `WirelessKSU` module zip. The rtw88 driver comes from [our fork](https://github.com/corruptnova/rtw88) of [lwfinger/rtw88](https://github.com/lwfinger/rtw88), built in the tree with the Kconfig and Makefile in `kernel-patches/nethunter/rtw88`. On 5.10 and 5.15, which lack two newer kernel APIs the driver calls (`ieee80211_purge_tx_queue()` and the 2-argument `device_get_mac_address()`), the build gives it equivalents of both.
 - **NoMount:** built into BakaSU and SukiSU Nova kernels (FinaSU loads its own)
 
 ### Switching TCP congestion control
