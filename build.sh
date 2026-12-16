@@ -489,7 +489,7 @@ MODULE_SYMVERS="$OUTDIR/Module.symvers"
 KMI_CHECK="$WORKDIR/py/kmi-check.py"
 
 echo "::group::[*] Generating config"
-make ${MAKE_ARGS[@]} "$KERNEL_DEFCONFIG"
+make "${MAKE_ARGS[@]}" "$KERNEL_DEFCONFIG"
 echo "::endgroup::"
 
 # Root/hiding options to report as "not set" in /proc/config.gz (fake_config.patch)
@@ -686,7 +686,7 @@ setup_build_cgroup
 build_rc=0
 (
   enter_build_cgroup
-  exec make ${MAKE_ARGS[@]} CC="ccache clang" CXX="ccache clang++" CONFIG_FAKE_DISABLE="$FAKE_DISABLE_CONFIGS"
+  exec make "${MAKE_ARGS[@]}" CC="ccache clang" CXX="ccache clang++" CONFIG_FAKE_DISABLE="$FAKE_DISABLE_CONFIGS"
 ) || build_rc=$?
 report_build_cgroup
 stop_memory_monitor "$MEMORY_CSV"
@@ -702,7 +702,7 @@ set +eo pipefail
 # without ashmem and the Rust binder exports
 if grep -q '^CONFIG_RUST=y' "$KSRC/arch/arm64/configs/gki_defconfig" && ! grep -q '^CONFIG_RUST=y' "$OUTDIR/.config"; then
   echo "::warning::${GKI_LINE}: built without Rust (CONFIG_RUST off): no ashmem, and the Rust binder exports are missing. See 'make rustavailable' in the log"
-  make ${MAKE_ARGS[@]} rustavailable || true
+  make "${MAKE_ARGS[@]}" rustavailable || true
 fi
 
 # Vendor modules with mismatched symbol CRCs are force-loaded (see

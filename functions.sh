@@ -718,13 +718,14 @@ find_autofdo_profile() {
   return 1
 }
 
+# owner/repo[/...] for a GitHub URL (without a trailing .git); other URLs as they are
 simplify_gh_url() {
   local URL="$1"
-  echo "$URL" | sed "s|https://github.com/||g" | sed "s|.git||g"
+  echo "$URL" | sed -E 's#^https://github\.com/##; s#\.git$##'
 }
 
 config() {
-  $KSRC/scripts/config --file $DEFCONFIG_FILE $@
+  "$KSRC/scripts/config" --file "$DEFCONFIG_FILE" "$@"
 }
 
 log() {

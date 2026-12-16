@@ -4,7 +4,10 @@
 # NovaGKI's installer: AK3-GKID (ahmed-alnassif/AK3-GKID, branch gki-2.0, commit
 # 82e7a449, 8 Sep 2026), osm0sis's AnyKernel3 set up for GKI kernels, with
 # NovaGKI's banner, messages and KMI check. build.sh fills in the @...@ fields.
+# shellcheck shell=sh
 
+# A block of text for file_getprop to read, not code
+# shellcheck disable=SC2289
 properties() { '
 kernel.string=@KERNEL_STRING@
 do.devicecheck=0

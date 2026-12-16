@@ -11,7 +11,7 @@ on:
 
 jobs:
   validate:
-    name: Validate workflows, shell scripts, and Python syntax
+    name: Validate workflows, shell scripts (syntax and ShellCheck), and Python syntax
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -27,6 +27,10 @@ jobs:
 
       - name: Validate GitHub workflows
         run: python3 .github/scripts/validate_workflows.py
+
+      # GitHub's Ubuntu runners ship ShellCheck; install it if one doesn't
+      - name: Install ShellCheck
+        run: command -v shellcheck || { sudo apt-get update -q && sudo apt-get install -y -q shellcheck; }
 
       - name: Validate shell scripts
         run: python3 .github/scripts/validate_shell.py
