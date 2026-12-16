@@ -455,7 +455,10 @@ jobs:
 
   release:
     needs: [prepare, build]
-    if: always() && github.event.inputs.TODO != 'defconfig'
+    # Release what was built even when some builds failed, but not from a
+    # cancelled run: always() would publish its finished kernels, as run 51's
+    # would have been if it hadn't been force-cancelled.
+    if: ${{ !cancelled() && github.event.inputs.TODO != 'defconfig' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write      # the release, and deleting the temporary branch
