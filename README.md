@@ -65,6 +65,14 @@ You can flash one variant over the other from the running manager. Afterwards:
 - **FinaSU's NoMount and hiding:** every app sees module files until you exclude it. Go to NoMount → **Excluded apps** → **Follow app profiles** → **Save** to hide them from non-root apps, as the default mount mode does. Repeat after installing apps or changing profiles.
 - **SuSFS settings:** [ReSuSFS](https://github.com/ahmed-alnassif/ReSuSFS) works on every variant. FinaSU and SukiSU Nova also have their own SuSFS page (FinaSU's does nothing until you configure it). Use one or the other so they don't overwrite each other.
 
+## Checking a download
+
+Each zip's SHA-256 is in the release's `checksums.txt`. Releases after v26.12.13-r49 also carry a signed attestation that the zip was built by this repository's workflow, from the commit the release names. Check one with the [GitHub CLI](https://cli.github.com/) (for older releases it reports that it found no attestation):
+
+```sh
+gh attestation verify NovaGKI-FinaSU+SuSFS-<release>-<version>.zip --repo corruptnova/NovaGKI
+```
+
 ## Checking a flashed build
 
 [`scripts/post-flash-check.sh`](scripts/post-flash-check.sh) runs on the phone as root. It reports PASS, FAIL or SKIP for each of these:

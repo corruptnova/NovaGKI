@@ -531,6 +531,7 @@ Based on [GKID Kernels](https://github.com/ahmed-alnassif/GKID-Kernels) by [Ahme
 > [!Tip]
 > **Checksums:**
 > SHA256 checksums for all files in this release are available in [`checksums.txt`](https://github.com/{repo}/releases/download/{tag}/checksums.txt), attached below.
+> To check a zip was built by this repository's workflow, run `gh attestation verify <zip> --repo {repo}`.
 """
 	return body, versions, shared_env, all_builds
 
