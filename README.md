@@ -61,7 +61,6 @@ You can flash one variant over the other from the running manager. Afterwards:
   - If [maxsteeel's NoMount](https://github.com/maxsteeel/nomount) module was installed while NoMount was built into your kernel, the module deleted its own driver during install. FinaSU steps aside for that module, so on a FinaSU kernel neither driver loads.
   - Fix it by reinstalling the module, or by uninstalling it and choosing NoMount in FinaSU's mount settings.
 - **FinaSU's NoMount and hiding:** every app sees module files until you exclude it. Go to NoMount → **Excluded apps** → **Follow app profiles** → **Save** to hide them from non-root apps, as the default mount mode does. Repeat after installing apps or changing profiles.
-- **FinaSU's SELinux hiding:** turn on Settings → **Hide SELinux modification**, then reboot. While it's off, apps such as Duck Detector can confirm KernelSU's and LSPosed's SELinux types. On these SuSFS kernels FinaSU can only start it during boot, so turning it on later does nothing until the next reboot, even though the switch shows on.
 - **SuSFS settings:** [ReSuSFS](https://github.com/ahmed-alnassif/ReSuSFS) works on every variant. FinaSU and SukiSU Nova also have their own SuSFS page (FinaSU's does nothing until you configure it). Use one or the other so they don't overwrite each other.
 
 ## Checking a flashed build
