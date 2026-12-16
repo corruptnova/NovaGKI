@@ -356,6 +356,12 @@ ZIP_KVER="$LINUX_VERSION"
 AK3_ZIP_NAME=${AK3_ZIP_NAME//KVER/$ZIP_KVER}
 AK3_ZIP_NAME=${AK3_ZIP_NAME//VARIANT/$VARIANT}
 
+# The timer frequency stock GKI is built with (its defconfig's, else Kconfig's
+# default), checked against .config below: vendor modules bake HZ into their
+# timeouts (see configs/custom.config)
+STOCK_HZ=$(sed -n 's/^CONFIG_HZ=//p' "$DEFCONFIG_FILE" | tail -n 1)
+[ -n "$STOCK_HZ" ] || STOCK_HZ=$(sed -n '/^choice/,/^endchoice/s/^[[:space:]]*default HZ_\([0-9][0-9]*\)$/\1/p' kernel/Kconfig.hz | head -n 1)
+
 log "Applying configs..."
 source "$WORKDIR/configs/gki_defconfig.sh"
 # The LTO mode this build actually uses (gki_defconfig.sh can turn it off), for the release notes
@@ -545,6 +551,16 @@ if [ "${BOOT_SPOOF:-false}" = "true" ]; then
     exit 1
   fi
   success "Built-in command line (added after the bootloader's): $BUILT_CMDLINE"
+fi
+
+BUILT_HZ=$(sed -n 's/^CONFIG_HZ=//p' "$OUTDIR/.config")
+if [ -z "$STOCK_HZ" ]; then
+  warning "Couldn't tell stock GKI's CONFIG_HZ, so this build's ($BUILT_HZ) isn't checked"
+elif [ "$BUILT_HZ" != "$STOCK_HZ" ]; then
+  echo "::error::${GKI_LINE}: CONFIG_HZ is ${BUILT_HZ:-unset}, but stock GKI is built with $STOCK_HZ. Vendor modules turn HZ into jiffies at compile time, so their timeouts would be off: keep stock GKI's timer frequency"
+  exit 1
+else
+  success "Timer frequency: $BUILT_HZ Hz, as stock GKI"
 fi
 
 if [ "$TEST" = "yes" ]; then

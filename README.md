@@ -103,15 +103,14 @@ Add `--suspend` to also check that the phone still suspends. The exit status is 
 **Fixes**
 - **Wakelock cap:** the 500 ms cap that GKID's README advertised is now applied. Userspace wakelocks without a timeout expire after 500 ms.
 - **BBRv3:** now on every GKI line, as a separate `bbr3` algorithm next to stock BBR, without changing the TCP structures vendor modules use. It also fixes delivery-rate samples breaking after about 71 minutes of uptime, a crash when a connection's BBRv3 state isn't set up yet, and (6.12) ECN marks left on ACKs and retransmits.
+- **Stock timer frequency:** 250 Hz, as stock GKI, instead of GKID's 300 Hz. Your phone's vendor drivers were built for 250 Hz, and on a 300 Hz kernel many of their timeouts run a sixth short (a 1 s wait lasts 833 ms).
 - **SIMD `memcmp` removed on 6.1, 6.6 and 6.12:** it could corrupt a user thread's FP/SIMD registers.
 - **No 6.1 readahead panic:** GKID's 6.1 builds can reboot with a kernel panic in `do_page_cache_ra` when an app prefetches files, for example opening WeChat or a game booster ([GKID issue #61](https://github.com/ahmed-alnassif/GKID-Kernels/issues/61)). GKID's 6.1 tree checks a page-cache lookup for an error, but on 6.1 a missing page comes back as NULL, which then gets written to. NovaGKI's 6.1 builds from AOSP's `android14-6.1`, which checks for NULL.
 
 ## What's inside
 
 **Performance**
-- 300 Hz timer
 - MGLRU forced on (5.15 and later; 5.10 doesn't have it)
-- zRAM with LZ4 and writeback
 - schedutil and ondemand governors
 - mq-deadline I/O scheduler
 - Optimized arm64 memory routines

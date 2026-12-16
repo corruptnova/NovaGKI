@@ -508,7 +508,7 @@ Based on [GKID Kernels](https://github.com/ahmed-alnassif/GKID-Kernels) by [Ahme
 
 ## What's inside
 
-- **Performance:** 300 Hz timer, MGLRU (5.15 and later), zRAM with LZ4 and writeback, schedutil and ondemand governors, mq-deadline, optimized arm64 memory routines, NTSync for Winlator and GameHub
+- **Performance:** MGLRU (5.15 and later), schedutil and ondemand governors, mq-deadline, optimized arm64 memory routines, NTSync for Winlator and GameHub
 - **Storage:** F2FS GC and fsync tuning, longer ext4 commit age
 - **Battery:** 500 ms cap on userspace wakelocks, 1 s freezer timeout, fewer alarm wakeups
 - **Networking:** BBRv3 (default) and Westwood+, FQ-CoDel, IP sets, IPv4/IPv6 NAT, IPsec
