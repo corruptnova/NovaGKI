@@ -210,6 +210,7 @@ To check that GitHub's runners can reach a source on another server, and get a c
 | `KPIMG_URL` | The `kpimg` runtime `kptools` embeds (default: the pinned SukiSU-Nova release). Change it (with `KPIMG_SHA256`) if the manager reports KPM unsupported because its kpimg ABI differs |
 | `KPIMG_SHA256` | Expected sha256 of `KPIMG_URL` (default matches it). Set it to match a custom URL, or empty to skip the check |
 | `FINASU_CERT_SIZE`, `FINASU_CERT_HASH` | Manager certificate to trust; skips the APK download |
+| `PATCH_STRICT=true` or `false` | Whether one of NovaGKI's own patch steps that doesn't apply (BBRv3, the unicode fix, NTSync, the NetHunter patches, …) fails the build, once all of them have run. Default: on. A patch that only applies with fuzz is listed as a warning in the run's summary |
 | `KMI_STRICT=true` or `false` | Whether a changed or missing symbol that vendor modules use fails the build. Default: on for every line |
 
 A full-LTO kernel's final link needs about twice the runner's 16 GB of RAM. `build.sh` gives the runner a 32 GB swapfile with zswap in front of it (swapped-out memory is kept compressed in RAM before going to disk), and runs the build in a cgroup whose `memory.high` is 2 GiB below the runner's RAM, so the build is swapped out rather than the GitHub runner's own process, which GitHub would otherwise lose. Each build's RAM, swap and zswap use is sampled into `memory-<line>-<variant>.csv` in the build artifacts and summarized in the log, with a warning when the build swapped more than 1 GiB to disk.

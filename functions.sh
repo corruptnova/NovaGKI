@@ -807,18 +807,48 @@ generate_gh_changelog() {
         > "$output"
 }
 
+# NovaGKI's own patch steps that didn't apply, for check_patch_failures
+FAILED_PATCHES=()
+
+# Record a patch step that failed. The build goes on to the other patch steps
+# and stops at check_patch_failures, so one run lists every failure.
+patch_failed() {
+    FAILED_PATCHES+=("$1")
+    error "Patch step failed: $1"
+}
+
+# Stop the build if any of NovaGKI's own patch steps failed: the kernel would
+# otherwise ship without that change (no BBRv3, no unicode fix, ...), and only
+# some of them are caught by the boot test. PATCH_STRICT=false only warns.
+check_patch_failures() {
+    local list
+
+    [[ ${#FAILED_PATCHES[@]} -eq 0 ]] && return 0
+    list="$(printf '%s, ' "${FAILED_PATCHES[@]}")"
+    list="${list%, }"
+    if [[ "${PATCH_STRICT:-true}" == "false" ]]; then
+        echo "::warning::${GKI_LINE:-$KERNEL_VERSION}: ${#FAILED_PATCHES[@]} patch step(s) failed, so the kernel is built without them (PATCH_STRICT=false): $list"
+        return 0
+    fi
+    echo "::error::${GKI_LINE:-$KERNEL_VERSION}: ${#FAILED_PATCHES[@]} patch step(s) failed: $list. The log above says which hunks don't apply; PATCH_STRICT=false builds without them"
+    return 1
+}
+
 apply_patch_file() {
     local patch="$1"
-    local patch_data=""
+    local patch_data="" name out fuzzed
 
     if [[ -n "$patch" && -f "$patch" ]]; then
         patch_data=$(cat "$patch")
-        info "Applying: $(basename "$patch")"
+        name="$(basename "$patch")"
+        info "Applying: $name"
     elif [[ -n "$patch" ]]; then
         patch_data="$patch"
+        name="patch from data"
         info "Applying patch from data"
     else
         patch_data=$(cat)
+        name="patch from stdin"
         info "Applying patch from stdin"
     fi
 
@@ -833,15 +863,28 @@ apply_patch_file() {
 
     warning "git apply failed, trying patch with fuzz"
 
-    if ! echo "$patch_data" | patch -p1 --fuzz=3 --dry-run 2>/dev/null; then
+    # Dry run first, so a patch that doesn't apply leaves no half-applied
+    # files; its output says which hunks fail
+    if ! out=$(echo "$patch_data" | patch -p1 --fuzz=3 --dry-run 2>&1); then
+        echo "$out"
         warning "Skipping: patch does not apply"
         return 1
     fi
 
-    if echo "$patch_data" | patch -p1 --fuzz=3 2>/dev/null; then
-        success "Applied patch with fuzz"
+    if out=$(echo "$patch_data" | patch -p1 --fuzz=3 2>&1); then
+        echo "$out"
+        # Fuzz means patch ignored some of a hunk's context lines to place it,
+        # so the hunk may not be where it belongs: say so in the run's summary
+        fuzzed=$(echo "$out" | awk '/^patching file /{ f = $3 } /with fuzz/{ print f }' | sort -u | xargs)
+        if [[ -n "$fuzzed" ]]; then
+            echo "::warning::${GKI_LINE:-$KERNEL_VERSION}: $name only applied with fuzz ($fuzzed). Check those hunks landed where they belong, or add a copy rebased for this line"
+            success "Applied patch with fuzz"
+        else
+            success "Applied patch (at shifted line numbers)"
+        fi
         return 0
     else
+        echo "$out"
         error "Failed to apply patch"
         return 1
     fi
@@ -898,7 +941,8 @@ apply_kernel_patches() {
         fi
 
         if ! apply_patch_file "$patch"; then
-            ((failed++))
+            failed=$((failed + 1))
+            patch_failed "$(basename "$patch")"
         fi
     done
 
