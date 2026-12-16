@@ -28,6 +28,8 @@ Every line builds from AOSP's GKI kernel source.
 
 > [!WARNING]
 > Back up your stock `boot.img` before flashing. If a build doesn't boot, flashing it back from recovery or fastboot is the way out.
+>
+> The installer also copies the boot image it replaces to `/sdcard/NovaGKI/` (next to the zip if it can't write there), named after the kernel in it, for example `boot_a-5.15.149-android14-11-g…-ab12345.img`. It keeps one copy per kernel and doesn't copy NovaGKI's own images, so the copy of your stock boot image stays there when you flash later releases. Copy it to a computer too: a phone that doesn't boot can't give it to fastboot (`fastboot flash boot_a <file>`, with your slot). Sideloaded installs can't keep a copy.
 
 ## Variants
 

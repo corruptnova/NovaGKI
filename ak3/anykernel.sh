@@ -64,7 +64,50 @@ ui_print "Thank you for using @KERNEL_NAME@"
 ui_print "Help and bug reports: @ISSUES_URL@"
 $kernel_supported || abort "  -> Unsupported device, abort."
 
+# Copy the boot image this replaces to /sdcard/@KERNEL_NAME@ (or next to the zip
+# when /sdcard can't be written), named after its kernel, e.g.
+# boot_a-5.15.149-android14-11-g...-ab12345.img, so the phone's own boot image
+# can be flashed back. One copy per kernel: flashing @KERNEL_NAME@ again later
+# keeps the stock copy. @KERNEL_NAME@'s own images aren't copied (its release zips
+# have them). A failed backup doesn't stop the install.
+backup_boot() {
+  local release dir file
+
+  # "Linux version %s" format strings come before the banner, so want a digit
+  release=$(strings "$SPLITIMG/kernel" 2>/dev/null | grep -m 1 '^Linux version [0-9]' | cut -d' ' -f3)
+  [ -n "$release" ] || release=$(grep -o -m 1 'Linux version [0-9][^ ]*' "$SPLITIMG/kernel" 2>/dev/null | cut -d' ' -f3)
+  case "$release" in
+    "")
+      ui_print " " "  -> Boot backup: can't tell which kernel the boot image has, so it isn't backed up."
+      return 0 ;;
+    *-@KERNEL_NAME@-*)
+      ui_print " " "  -> Boot backup: the boot image has a @KERNEL_NAME@ kernel ($release), not backed up."
+      return 0 ;;
+  esac
+
+  for dir in /sdcard/@KERNEL_NAME@ "$(dirname "$ZIPFILE")/@KERNEL_NAME@"; do
+    case "$dir" in /sideload/*|/tmp/*) dir=""; continue ;; esac
+    mkdir -p "$dir" 2>/dev/null && [ -w "$dir" ] && break
+    dir=""
+  done
+  if [ -z "$dir" ]; then
+    ui_print " " "  -> Boot backup: no storage to write it to, so it isn't backed up."
+    return 0
+  fi
+
+  file="$dir/boot$SLOT-$(printf '%s' "$release" | tr -c 'A-Za-z0-9._+-' '_').img"
+  if [ -f "$file" ]; then
+    ui_print " " "  -> Boot backup: already there, $file"
+  elif cp "$BOOTIMG" "$file.tmp" 2>/dev/null && mv "$file.tmp" "$file"; then
+    ui_print " " "  -> Backed up the boot image ($release) to" "     $file"
+  else
+    rm -f "$file.tmp"
+    ui_print " " "  -> Boot backup: couldn't write $file (storage full?), so it isn't backed up."
+  fi
+}
+
 split_boot
+backup_boot
 if [ -f "split_img/ramdisk.cpio" ]; then
     unpack_ramdisk
     write_boot
