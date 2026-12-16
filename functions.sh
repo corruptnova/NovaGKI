@@ -1636,7 +1636,7 @@ clone_pahole() {
         done
     done
     rm -rf "$dir"
-    echo "::error::pahole: couldn't clone it from any of $PAHOLE_REPOS. The kernel needs it for its BTF"
+    error "pahole: couldn't clone it from any of $PAHOLE_REPOS"
     return 1
 }
 

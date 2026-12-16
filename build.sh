@@ -158,9 +158,16 @@ echo "COMPILER_STRING=$COMPILER_STRING" >> $GITHUB_ENV
 cd $KSRC
 
 echo "::group::[+] pahole installation"
-# The kernel needs pahole for its BTF: without it the build fails at the
-# end, or Kconfig drops BTF from it
-build_and_install_pahole || exit 1
+# pahole writes the kernel's BTF (type information for BPF). Lines whose GKI
+# has BTF (5.15 and later) need it: without it 5.15 and 6.1 fail at the final
+# link, and 6.6 and 6.12 (DWARF 5) quietly lose BTF. 5.10's GKI has no BTF.
+if ! build_and_install_pahole; then
+  if grep -q '^CONFIG_DEBUG_INFO_BTF=y' arch/arm64/configs/gki_defconfig; then
+    echo "::error::${GKI_LINE}: couldn't install pahole, which this line's BTF needs (see the pahole log above)"
+    exit 1
+  fi
+  echo "::warning::${GKI_LINE}: couldn't install pahole; this line's GKI has no BTF, so the build goes on without it"
+fi
 echo "::endgroup::"
 
 echo "::group::[+] Applied patches"
