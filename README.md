@@ -174,7 +174,7 @@ Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** (
 | Input | Default | What it does |
 |---|---|---|
 | `TODO` | `kernel` | `kernel` builds and releases; `defconfig` only exports the generated config |
-| `TEST` | `no` | `yes` runs the pipeline without compiling |
+| `TEST` | `no` | `yes` runs the pipeline without compiling. Its release holds placeholder zips, so it's always a pre-release, whatever `PRERELEASE` says |
 | `LTO` | `fullLTO` | `fullLTO`, `thinLTO` or `noneLTO`. 6.12 always builds without LTO, to match GKI's symbol checksums |
 | `KERNEL_VERSION` | `All` | Kernel line to build: `All`, `5.10`, `5.15` (`android13-5.15`), `android14-5.15`, `6.1`, `6.6` or `6.12` |
 | `CLEAN_LTO_CACHE` | on | Clears the ThinLTO cache first |

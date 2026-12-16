@@ -501,8 +501,9 @@ jobs:
           # The commit that was built, not the branch's latest. The prepare
           # job's temporary branch lets GitHub accept it (see there)
           target_commitish: ${{ github.sha }}
-          prerelease: ${{ inputs.PRERELEASE }}
-          make_latest: ${{ inputs.PRERELEASE && 'false' || 'true' }}
+          # A TEST run's zips are placeholders: always a pre-release, never Latest
+          prerelease: ${{ inputs.PRERELEASE || inputs.TEST == 'yes' }}
+          make_latest: ${{ (inputs.PRERELEASE || inputs.TEST == 'yes') && 'false' || 'true' }}
           files: |
             release-artifacts/*.zip
             release-artifacts/checksums.txt
