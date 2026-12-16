@@ -28,6 +28,8 @@ Every line builds from AOSP's GKI kernel source.
 
 > [!WARNING]
 > Back up your stock `boot.img` before flashing. If a build doesn't boot, flashing it back from recovery or fastboot is the way out.
+>
+> The installer also copies the boot image it replaces to `/sdcard/NovaGKI/` (next to the zip if it can't write there), named after the kernel in it, for example `boot_a-5.15.149-android14-11-g…-ab12345.img`. It keeps one copy per kernel and doesn't copy NovaGKI's own images, so the copy of your stock boot image stays there when you flash later releases. Copy it to a computer too: a phone that doesn't boot can't give it to fastboot (`fastboot flash boot_a <file>`, with your slot). Sideloaded installs can't keep a copy.
 
 ## Variants
 
@@ -62,6 +64,14 @@ You can flash one variant over the other from the running manager. Afterwards:
   - Fix it by reinstalling the module, or by uninstalling it and choosing NoMount in FinaSU's mount settings.
 - **FinaSU's NoMount and hiding:** every app sees module files until you exclude it. Go to NoMount → **Excluded apps** → **Follow app profiles** → **Save** to hide them from non-root apps, as the default mount mode does. Repeat after installing apps or changing profiles.
 - **SuSFS settings:** [ReSuSFS](https://github.com/ahmed-alnassif/ReSuSFS) works on every variant. FinaSU and SukiSU Nova also have their own SuSFS page (FinaSU's does nothing until you configure it). Use one or the other so they don't overwrite each other.
+
+## Checking a download
+
+Each zip's SHA-256 is in the release's `checksums.txt`. Releases after v26.12.13-r49 also carry a signed attestation that the zip was built by this repository's workflow, from the commit the release names. Check one with the [GitHub CLI](https://cli.github.com/) (for older releases it reports that it found no attestation):
+
+```sh
+gh attestation verify NovaGKI-FinaSU+SuSFS-<release>-<version>.zip --repo corruptnova/NovaGKI
+```
 
 ## Checking a flashed build
 
@@ -103,15 +113,14 @@ Add `--suspend` to also check that the phone still suspends. The exit status is 
 **Fixes**
 - **Wakelock cap:** the 500 ms cap that GKID's README advertised is now applied. Userspace wakelocks without a timeout expire after 500 ms.
 - **BBRv3:** now on every GKI line, as a separate `bbr3` algorithm next to stock BBR, without changing the TCP structures vendor modules use. It also fixes delivery-rate samples breaking after about 71 minutes of uptime, a crash when a connection's BBRv3 state isn't set up yet, and (6.12) ECN marks left on ACKs and retransmits.
+- **Stock timer frequency:** 250 Hz, as stock GKI, instead of GKID's 300 Hz. Your phone's vendor drivers were built for 250 Hz, and on a 300 Hz kernel many of their timeouts run a sixth short (a 1 s wait lasts 833 ms).
 - **SIMD `memcmp` removed on 6.1, 6.6 and 6.12:** it could corrupt a user thread's FP/SIMD registers.
 - **No 6.1 readahead panic:** GKID's 6.1 builds can reboot with a kernel panic in `do_page_cache_ra` when an app prefetches files, for example opening WeChat or a game booster ([GKID issue #61](https://github.com/ahmed-alnassif/GKID-Kernels/issues/61)). GKID's 6.1 tree checks a page-cache lookup for an error, but on 6.1 a missing page comes back as NULL, which then gets written to. NovaGKI's 6.1 builds from AOSP's `android14-6.1`, which checks for NULL.
 
 ## What's inside
 
 **Performance**
-- 300 Hz timer
 - MGLRU forced on (5.15 and later; 5.10 doesn't have it)
-- zRAM with LZ4 and writeback
 - schedutil and ondemand governors
 - mq-deadline I/O scheduler
 - Optimized arm64 memory routines
@@ -175,7 +184,7 @@ Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** (
 | Input | Default | What it does |
 |---|---|---|
 | `TODO` | `kernel` | `kernel` builds and releases; `defconfig` only exports the generated config |
-| `TEST` | `no` | `yes` runs the pipeline without compiling |
+| `TEST` | `no` | `yes` runs the pipeline without compiling. Its release holds placeholder zips, so it's always a pre-release, whatever `PRERELEASE` says |
 | `LTO` | `fullLTO` | `fullLTO`, `thinLTO` or `noneLTO`. 6.12 always builds without LTO, to match GKI's symbol checksums |
 | `KERNEL_VERSION` | `All` | Kernel line to build: `All`, `5.10`, `5.15` (`android13-5.15`), `android14-5.15`, `6.1`, `6.6` or `6.12` |
 | `CLEAN_LTO_CACHE` | on | Clears the ThinLTO cache first |
@@ -210,6 +219,7 @@ To check that GitHub's runners can reach a source on another server, and get a c
 | `KPIMG_URL` | The `kpimg` runtime `kptools` embeds (default: the pinned SukiSU-Nova release). Change it (with `KPIMG_SHA256`) if the manager reports KPM unsupported because its kpimg ABI differs |
 | `KPIMG_SHA256` | Expected sha256 of `KPIMG_URL` (default matches it). Set it to match a custom URL, or empty to skip the check |
 | `FINASU_CERT_SIZE`, `FINASU_CERT_HASH` | Manager certificate to trust; skips the APK download |
+| `PATCH_STRICT=true` or `false` | Whether one of NovaGKI's own patch steps that doesn't apply (BBRv3, the unicode fix, NTSync, the NetHunter patches, …) fails the build, once all of them have run. Default: on. A patch that only applies with fuzz is listed as a warning in the run's summary |
 | `KMI_STRICT=true` or `false` | Whether a changed or missing symbol that vendor modules use fails the build. Default: on for every line |
 
 A full-LTO kernel's final link needs about twice the runner's 16 GB of RAM. `build.sh` gives the runner a 32 GB swapfile with zswap in front of it (swapped-out memory is kept compressed in RAM before going to disk), and runs the build in a cgroup whose `memory.high` is 2 GiB below the runner's RAM, so the build is swapped out rather than the GitHub runner's own process, which GitHub would otherwise lose. Each build's RAM, swap and zswap use is sampled into `memory-<line>-<variant>.csv` in the build artifacts and summarized in the log, with a warning when the build swapped more than 1 GiB to disk.
@@ -219,7 +229,8 @@ After each build, the KMI check compares the kernel's exported symbols with Goog
 Then the boot test boots the new kernel in an emulated arm64 machine (QEMU) with a small busybox ramdisk, and checks that it reaches userspace without a crash and with the build's features working:
 - **Kernel and root:** the right kernel release; KernelSU, SuSFS, NoMount and Baseband Guard started; the root and hiding options reported as not set in `/proc/config.gz`.
 - **Security modules:** every one the build enables is active.
-- **Features:** BBRv3 as the default, NTSync (Wine's semaphore, mutex, event and wait calls work, not just `/dev/ntsync` exists), `/dev/ashmem`, heap zeroing on free, the wakelock cap and SysV IPC.
+- **Features:** BBRv3 as the default (expected wherever the line has a BBRv3 patch), NTSync (Wine's semaphore, mutex, event and wait calls work, not just `/dev/ntsync` exists), `/dev/ashmem`, heap zeroing on free, the wakelock cap and SysV IPC.
+- **Unicode path fix:** on a casefolded ext4 image, `ANDROID/DATA` finds `Android/data` but `Android<U+200B>/data` and `Android<U+200D>/data` don't.
 - **Modules:** a module from the build loads.
 
 The serial log is saved as `boot-test-<line>-<variant>.log` in the build artifacts. A boot takes a few seconds. It catches kernels that don't boot or lost a feature, not problems specific to one phone.

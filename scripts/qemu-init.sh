@@ -42,6 +42,7 @@ EXPECT_ASHMEM=0
 EXPECT_SYSVIPC=0
 EXPECT_INIT_ON_FREE=0
 EXPECT_WAKELOCK_CAP=0
+EXPECT_UNICODE_FIX=0
 EXPECT_MODULE=""
 . /expect
 
@@ -202,6 +203,32 @@ elif [ -r /proc/sysvipc/shm ] && [ -r /proc/sysvipc/sem ] && [ -r /proc/sysvipc/
 	pass sysvipc "/proc/sysvipc/{shm,sem,msg} present"
 else
 	fail sysvipc "/proc/sysvipc missing: $(ls /proc/sysvipc 2>&1)"
+fi
+
+# Unicode bypass fix: zero-width code points aren't dropped from names on
+# casefolded storage (scripts/casefold-test.c), on an ext4 image loop-mounted
+if [ "$EXPECT_UNICODE_FIX" != 1 ]; then
+	skip unicode_fix "no casefolding (unicode, ext4 or loop devices) in this build"
+elif [ ! -x /bin/casefold-test ] || [ ! -f /casefold.img ]; then
+	skip unicode_fix "no test program or casefolded image in the ramdisk"
+else
+	# GKI makes 16 loop devices at boot; without devtmpfs, make the node
+	if [ ! -b /dev/loop0 ] && [ -r /sys/class/block/loop0/dev ]; then
+		dev="$(cat /sys/class/block/loop0/dev)"
+		mknod /dev/loop0 b "${dev%%:*}" "${dev##*:}"
+	fi
+	mkdir -p /mnt
+	if ! out="$(losetup /dev/loop0 /casefold.img 2>&1 && mount -t ext4 /dev/loop0 /mnt 2>&1)"; then
+		fail unicode_fix "couldn't mount the casefolded ext4 image: ${out:-no error message} ($(dmesg | grep -m1 -E 'EXT4-fs \(loop0\)' | sed 's/^\[[^]]*\] *//'))"
+	else
+		result="$(/bin/casefold-test 2>&1)"
+		case "$result" in
+			"CASEFOLD-TEST: PASS "*) pass unicode_fix "${result#CASEFOLD-TEST: PASS }" ;;
+			*) fail unicode_fix "${result#CASEFOLD-TEST: FAIL }" ;;
+		esac
+		umount /mnt
+	fi
+	losetup -d /dev/loop0 2>/dev/null
 fi
 
 # Module loading: a module from this build, with no dependencies

@@ -49,13 +49,14 @@ ZWJ="$(printf '\342\200\215')"
 # --------------------------------------------------------------------------
 section "Kernel"
 info "$(cat /proc/version)"
-# STOCK_NAME builds report a stock version line, so fall back to the compiler
-# recorded in the kernel config, which only root can read.
+# STOCK_NAME builds report a stock version line, so fall back to the kernel
+# config, which only root can read: NovaGKI's BBRv3 (CONFIG_TCP_CONG_BBR3) is in
+# every line's build and in no stock GKI kernel. Not the compiler: 6.12 is
+# built with Google's clang, as stock is.
 if grep -q NovaGKI /proc/version; then
 	pass "running a NovaGKI kernel"
-elif grep -q Neutron /proc/version ||
-	zcat /proc/config.gz 2>/dev/null | grep -q '^CONFIG_CC_VERSION_TEXT="Neutron'; then
-	pass "running a NovaGKI kernel built with STOCK_NAME"
+elif zcat /proc/config.gz 2>/dev/null | grep -qx 'CONFIG_TCP_CONG_BBR3=y'; then
+	pass "running a NovaGKI kernel built with STOCK_NAME (BBRv3 in its config)"
 else
 	fail "kernel is not a NovaGKI build (flashed the right image?)"
 fi

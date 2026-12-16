@@ -163,9 +163,11 @@ echo "::endgroup::"
 
 echo "::group::[+] Applied patches"
 
+# Each of NovaGKI's own patch steps that fails is recorded (patch_failed) and
+# the build stops after the last of them (check_patch_failures)
 apply_kernel_patches
-apply_force_load_module_patch
-apply_s2idle_wake_gate
+apply_force_load_module_patch || patch_failed "force-load of modules with mismatched symbol versions"
+apply_s2idle_wake_gate || patch_failed "s2idle wake gate"
 apply_extract_cert_key_pass_patch
 keep_gki_ll_max_header
 hide_counted_by_from_genksyms
@@ -184,29 +186,29 @@ log "Applying BBRv3 patch"
 # next to stock BBR and keeps the TCP structures at GKI's layout
 if BBR_PATCH="$(line_file "$KERNEL_PATCHES/bbrv3/bbrv3-" ".patch")"; then
   log "Using $(basename "$BBR_PATCH")"
-  apply_patch_file "$BBR_PATCH"
+  apply_patch_file "$BBR_PATCH" || patch_failed "$(basename "$BBR_PATCH")"
 else
   warning "No BBRv3 patch for ${GKI_LINE}; building with stock BBR only"
 fi
 
 log "Applying wakelock timeout patch"
 # Caps userspace /sys/power/wake_lock locks taken without a timeout to 500ms
-apply_patch_file "$KERNEL_PATCHES/power/add_timeout_wakelocks_globally.patch"
+apply_patch_file "$KERNEL_PATCHES/power/add_timeout_wakelocks_globally.patch" || patch_failed "wakelock cap"
 
 log "Applying hiding patches"
 # Stop zero-width/ignorable code points from being stripped during casefold,
 # which let paths like "Android<U+200B>/data" resolve to the real Android/data
 if kernel_version_ge "$KERNEL_VERSION" "6.1"; then
-  apply_patch_file "$KERNEL_PATCHES/hiding/unicode_bypass_fix_6.1+.patch"
+  apply_patch_file "$KERNEL_PATCHES/hiding/unicode_bypass_fix_6.1+.patch" || patch_failed "unicode bypass fix"
 else
-  apply_patch_file "$KERNEL_PATCHES/hiding/unicode_bypass_fix_5.10-5.15.patch"
+  apply_patch_file "$KERNEL_PATCHES/hiding/unicode_bypass_fix_5.10-5.15.patch" || patch_failed "unicode bypass fix"
 fi
 # Lets CONFIG_FAKE_DISABLE strip chosen options from /proc/config.gz
-apply_patch_file "$KERNEL_PATCHES/hiding/fake_config.patch"
+apply_patch_file "$KERNEL_PATCHES/hiding/fake_config.patch" || patch_failed "fake /proc/config.gz"
 
 
 log "Setting up NTSync..."
-setup_ntsync "$KERNEL_KMI" || echo "::warning::${GKI_LINE}: NTSync isn't set up, so this build has no /dev/ntsync"
+setup_ntsync "$KERNEL_KMI" || patch_failed "NTSync (/dev/ntsync)"
 
 log "BBG included"
 wget -qO- "https://github.com/vc-teahouse/Baseband-guard/raw/main/setup.sh" | bash
@@ -226,30 +228,35 @@ if { [ "$DROIDSPACES" = "true" ] || [ "$NH" = "true" ]; } && kernel_version_lt "
   SYSVIPC_PATCH="$(line_file "$KERNEL_PATCHES/droidspaces/001.GKI-" "-fix_sysvipc_kabi.patch")" \
     || SYSVIPC_PATCH="$KERNEL_PATCHES/droidspaces/001.GKI-below-6.12-fix_sysvipc_kabi_6_7_8.patch"
   log "Using $(basename "$SYSVIPC_PATCH")"
-  apply_patch_file "$SYSVIPC_PATCH"
+  apply_patch_file "$SYSVIPC_PATCH" || patch_failed "$(basename "$SYSVIPC_PATCH")"
   if kernel_version_eq "$KERNEL_VERSION" "5.10"; then
-    apply_patch_file "$KERNEL_PATCHES/droidspaces/002.5.10_or_lower_use_android_abi_padding_for_posix_mqueue.patch"
+    apply_patch_file "$KERNEL_PATCHES/droidspaces/002.5.10_or_lower_use_android_abi_padding_for_posix_mqueue.patch" \
+      || patch_failed "002.5.10_or_lower_use_android_abi_padding_for_posix_mqueue.patch"
   fi
 elif [ "$DROIDSPACES" = "true" ] || [ "$NH" = "true" ]; then
   log "Applying DroidSpaces/NetHunter sysvipc patch"
-  apply_patch_file "$KERNEL_PATCHES/droidspaces/001.GKI-6.12-or-above-fix_sysvipc_kabi.patch"
+  apply_patch_file "$KERNEL_PATCHES/droidspaces/001.GKI-6.12-or-above-fix_sysvipc_kabi.patch" \
+    || patch_failed "001.GKI-6.12-or-above-fix_sysvipc_kabi.patch"
 fi
 
-if [ "$NH" = "true" ] && [ "$No_DS" = "false" ]; then
+if [ "$NH" = "true" ] && [ "${No_DS:-false}" = "false" ]; then
   log "Applying NetHunter patches"
   # Prefer a variant rebased for this GKI line, else the generic one
   NH_PATCH="$(line_file "$KERNEL_PATCHES/nethunter/0001-mac80211-cfg80211-Add-monitor-mode-and-packet-inject-" ".patch")" \
     || NH_PATCH="$KERNEL_PATCHES/nethunter/0001-mac80211-cfg80211-Add-monitor-mode-and-packet-inject.patch"
   log "Using $(basename "$NH_PATCH")"
-  apply_patch_file "$NH_PATCH"
+  apply_patch_file "$NH_PATCH" || patch_failed "$(basename "$NH_PATCH")"
   install_rtw88 "$RTW88_REPO" "$RTW88_REF" || exit 1
   adapt_rtw88_to_deflink
   adapt_rtw88_to_old_kernels || exit 1
 
   if kernel_version_lt "$KERNEL_VERSION" "6.1"; then
-    apply_patch_file "$KERNEL_PATCHES/nethunter/0001-wifi-rtw88-rtw8723x-avoid-shared-loop-variable-name-.patch"
+    apply_patch_file "$KERNEL_PATCHES/nethunter/0001-wifi-rtw88-rtw8723x-avoid-shared-loop-variable-name-.patch" \
+      || patch_failed "0001-wifi-rtw88-rtw8723x-avoid-shared-loop-variable-name-.patch"
   fi
 fi
+
+check_patch_failures || exit 1
 
 set -eo pipefail
 if susfs_included && [ "$KSU" = "BSU" ]; then
@@ -348,6 +355,12 @@ ZIP_KVER="$LINUX_VERSION"
 [ "$GKI_LINE" != "$KERNEL_VERSION" ] && ZIP_KVER="${GKI_LINE%-*}-$LINUX_VERSION"
 AK3_ZIP_NAME=${AK3_ZIP_NAME//KVER/$ZIP_KVER}
 AK3_ZIP_NAME=${AK3_ZIP_NAME//VARIANT/$VARIANT}
+
+# The timer frequency stock GKI is built with (its defconfig's, else Kconfig's
+# default), checked against .config below: vendor modules bake HZ into their
+# timeouts (see configs/custom.config)
+STOCK_HZ=$(sed -n 's/^CONFIG_HZ=//p' "$DEFCONFIG_FILE" | tail -n 1)
+[ -n "$STOCK_HZ" ] || STOCK_HZ=$(sed -n '/^choice/,/^endchoice/s/^[[:space:]]*default HZ_\([0-9][0-9]*\)$/\1/p' kernel/Kconfig.hz | head -n 1)
 
 log "Applying configs..."
 source "$WORKDIR/configs/gki_defconfig.sh"
@@ -476,7 +489,7 @@ MODULE_SYMVERS="$OUTDIR/Module.symvers"
 KMI_CHECK="$WORKDIR/py/kmi-check.py"
 
 echo "::group::[*] Generating config"
-make ${MAKE_ARGS[@]} "$KERNEL_DEFCONFIG"
+make "${MAKE_ARGS[@]}" "$KERNEL_DEFCONFIG"
 echo "::endgroup::"
 
 # Root/hiding options to report as "not set" in /proc/config.gz (fake_config.patch)
@@ -538,6 +551,16 @@ if [ "${BOOT_SPOOF:-false}" = "true" ]; then
     exit 1
   fi
   success "Built-in command line (added after the bootloader's): $BUILT_CMDLINE"
+fi
+
+BUILT_HZ=$(sed -n 's/^CONFIG_HZ=//p' "$OUTDIR/.config")
+if [ -z "$STOCK_HZ" ]; then
+  warning "Couldn't tell stock GKI's CONFIG_HZ, so this build's ($BUILT_HZ) isn't checked"
+elif [ "$BUILT_HZ" != "$STOCK_HZ" ]; then
+  echo "::error::${GKI_LINE}: CONFIG_HZ is ${BUILT_HZ:-unset}, but stock GKI is built with $STOCK_HZ. Vendor modules turn HZ into jiffies at compile time, so their timeouts would be off: keep stock GKI's timer frequency"
+  exit 1
+else
+  success "Timer frequency: $BUILT_HZ Hz, as stock GKI"
 fi
 
 if [ "$TEST" = "yes" ]; then
@@ -663,7 +686,7 @@ setup_build_cgroup
 build_rc=0
 (
   enter_build_cgroup
-  exec make ${MAKE_ARGS[@]} CC="ccache clang" CXX="ccache clang++" CONFIG_FAKE_DISABLE="$FAKE_DISABLE_CONFIGS"
+  exec make "${MAKE_ARGS[@]}" CC="ccache clang" CXX="ccache clang++" CONFIG_FAKE_DISABLE="$FAKE_DISABLE_CONFIGS"
 ) || build_rc=$?
 report_build_cgroup
 stop_memory_monitor "$MEMORY_CSV"
@@ -679,7 +702,7 @@ set +eo pipefail
 # without ashmem and the Rust binder exports
 if grep -q '^CONFIG_RUST=y' "$KSRC/arch/arm64/configs/gki_defconfig" && ! grep -q '^CONFIG_RUST=y' "$OUTDIR/.config"; then
   echo "::warning::${GKI_LINE}: built without Rust (CONFIG_RUST off): no ashmem, and the Rust binder exports are missing. See 'make rustavailable' in the log"
-  make ${MAKE_ARGS[@]} rustavailable || true
+  make "${MAKE_ARGS[@]}" rustavailable || true
 fi
 
 # Vendor modules with mismatched symbol CRCs are force-loaded (see

@@ -98,6 +98,24 @@ on() { [ "$(cfg "$1")" = y ] && echo 1 || echo 0; }
 requested() { grep -q "^CONFIG_$1=y" "$HERE/../configs/features.config" 2>/dev/null; }
 want() { { [ "$(on "$1")" = 1 ] || requested "$1"; } && echo 1 || echo 0; }
 
+# BBRv3 is expected wherever the line has a BBRv3 patch (kernel-patches/bbrv3,
+# per GKI line or Linux version), not only when .config has it: if the patch
+# didn't apply, Kconfig has no TCP_CONG_BBR3 and .config silently keeps stock BBR
+KVER="$(sed -nE 's/^([0-9]+\.[0-9]+)\..*/\1/p' "$OUTDIR/include/config/kernel.release" 2>/dev/null)"
+bbr3_patched() {
+	local id
+	for id in "${KERNEL_VERSION:-}" "$KVER"; do
+		[ -n "$id" ] && [ -f "$HERE/../kernel-patches/bbrv3/bbrv3-$id.patch" ] && return 0
+	done
+	return 1
+}
+EXPECT_BBR3=$(on TCP_CONG_BBR3)
+EXPECT_TCP_CC="$(cfg DEFAULT_TCP_CONG)"
+if bbr3_patched; then
+	EXPECT_BBR3=1
+	EXPECT_TCP_CC=bbr3
+fi
+
 # Root and hiding options the kernel reports as not set in /proc/config.gz
 # (CONFIG_FAKE_DISABLE in build.sh)
 hidden="$(grep -oE '^CONFIG_(KSU|KPM|NOMOUNT|BBG)(_[A-Za-z0-9_]*)?=y' "$CONFIG" | sed 's/=y$//' | tr '\n' ' ')"
@@ -141,6 +159,28 @@ if [ "$(want NTSYNC)" = 1 ]; then
 	done
 	[ -f "$WORK/rd/bin/ntsync-test" ] || echo "[!] Couldn't build the NTSync test program: only /dev/ntsync will be checked"
 fi
+# Unicode bypass fix (scripts/casefold-test.c): an empty casefolded ext4 image
+# the VM loop-mounts, and the test program, built like ntsync-test. Every GKI
+# line has ext4, loop devices and unicode built in. Features cut to what 5.10
+# mounts; no journal, so 1 MiB is enough.
+EXPECT_UNICODE_FIX=0
+if [ "$(on UNICODE)" = 1 ] && [ "$(on EXT4_FS)" = 1 ] && [ "$(on BLK_DEV_LOOP)" = 1 ]; then
+	EXPECT_UNICODE_FIX=1
+	for cc in "$HERE/../gki-clang/bin/clang" "$HERE/../neutron-clang/bin/clang" "$(command -v clang)"; do
+		[ -x "$cc" ] || continue
+		"$cc" --target=aarch64-linux-gnu -O2 -static -nostdlib -ffreestanding -fno-builtin \
+			-fno-stack-protector -fno-pic -fuse-ld=lld -Wl,-e,_start \
+			-o "$WORK/rd/bin/casefold-test" "$HERE/casefold-test.c" 2>/dev/null && break
+		rm -f "$WORK/rd/bin/casefold-test"
+	done
+	[ -f "$WORK/rd/bin/casefold-test" ] || echo "[!] Couldn't build the casefold test program: the unicode fix won't be checked"
+	if ! mkfs.ext4 -q -F -O none,filetype,extent,sparse_super,large_file,casefold -E encoding=utf8 \
+		-b 1024 -N 32 "$WORK/rd/casefold.img" 1M >/dev/null 2>&1; then
+		rm -f "$WORK/rd/casefold.img"
+		echo "[!] Couldn't make a casefolded ext4 image (mkfs.ext4 from e2fsprogs 1.45+): the unicode fix won't be checked"
+	fi
+fi
+
 cp "$HERE/qemu-init.sh" "$WORK/rd/init"
 chmod 755 "$WORK/rd/init" "$WORK/rd/bin/busybox"
 cat > "$WORK/rd/expect" <<EOF
@@ -151,13 +191,14 @@ EXPECT_KSU=$(on KSU)
 EXPECT_SUSFS=$(on KSU_SUSFS)
 EXPECT_NOMOUNT=$(on NOMOUNT)
 EXPECT_BBG=$(want BBG)
-EXPECT_BBR3=$(on TCP_CONG_BBR3)
-EXPECT_TCP_CC='$(cfg DEFAULT_TCP_CONG)'
+EXPECT_BBR3=$EXPECT_BBR3
+EXPECT_TCP_CC='$EXPECT_TCP_CC'
 EXPECT_NTSYNC=$(want NTSYNC)
 EXPECT_ASHMEM=$(on ASHMEM)
 EXPECT_SYSVIPC=$(on SYSVIPC)
 EXPECT_INIT_ON_FREE=$([ "${HARDENING:-true}" = true ] && echo 1 || echo 0)
 EXPECT_WAKELOCK_CAP=$(on PM_WAKELOCKS)
+EXPECT_UNICODE_FIX=$EXPECT_UNICODE_FIX
 EXPECT_MODULE='$module'
 EOF
 # Uncompressed: every GKI kernel can unpack it, and it's only ~2 MB

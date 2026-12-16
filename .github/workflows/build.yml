@@ -260,7 +260,8 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdw-dev ccache gh bc bison flex libssl-dev libelf-dev dwarves cpio
+          # No dwarves: build.sh builds pahole from source and removes the packaged one
+          sudo apt-get install -y libdw-dev ccache gh bc bison flex libssl-dev libelf-dev cpio
 
       - name: Restore ccache from release
         if: github.event.inputs.TEST == 'no' && github.event.inputs.TODO != 'defconfig'
@@ -456,6 +457,10 @@ jobs:
     needs: [prepare, build]
     if: always() && github.event.inputs.TODO != 'defconfig'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write      # the release, and deleting the temporary branch
+      id-token: write      # signing the build provenance attestation
+      attestations: write  # storing it
     steps:
       - name: Checkout source
         uses: actions/checkout@v7.0.1
@@ -473,6 +478,16 @@ jobs:
           cd release-artifacts
           sha256sum *.zip > checksums.txt
           md5sum *.zip > checksums-md5.txt
+
+      # Signed build provenance for every zip: anyone can check a download was
+      # built by this workflow from this repository with
+      # "gh attestation verify <zip> --repo <owner>/<repo>" (README: Checking a
+      # download). TEST runs' zips are placeholders, so they get none.
+      - name: Attest build provenance
+        if: inputs.TEST != 'yes'
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-path: release-artifacts/*.zip
 
       # A build that fails still saves its environment (with what it got to),
       # and one that never finished saves none: the release notes list both
@@ -501,8 +516,9 @@ jobs:
           # The commit that was built, not the branch's latest. The prepare
           # job's temporary branch lets GitHub accept it (see there)
           target_commitish: ${{ github.sha }}
-          prerelease: ${{ inputs.PRERELEASE }}
-          make_latest: ${{ inputs.PRERELEASE && 'false' || 'true' }}
+          # A TEST run's zips are placeholders: always a pre-release, never Latest
+          prerelease: ${{ inputs.PRERELEASE || inputs.TEST == 'yes' }}
+          make_latest: ${{ (inputs.PRERELEASE || inputs.TEST == 'yes') && 'false' || 'true' }}
           files: |
             release-artifacts/*.zip
             release-artifacts/checksums.txt

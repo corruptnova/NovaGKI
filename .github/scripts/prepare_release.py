@@ -508,7 +508,7 @@ Based on [GKID Kernels](https://github.com/ahmed-alnassif/GKID-Kernels) by [Ahme
 
 ## What's inside
 
-- **Performance:** 300 Hz timer, MGLRU (5.15 and later), zRAM with LZ4 and writeback, schedutil and ondemand governors, mq-deadline, optimized arm64 memory routines, NTSync for Winlator and GameHub
+- **Performance:** MGLRU (5.15 and later), schedutil and ondemand governors, mq-deadline, optimized arm64 memory routines, NTSync for Winlator and GameHub
 - **Storage:** F2FS GC and fsync tuning, longer ext4 commit age
 - **Battery:** 500 ms cap on userspace wakelocks, 1 s freezer timeout, fewer alarm wakeups
 - **Networking:** BBRv3 (default) and Westwood+, FQ-CoDel, IP sets, IPv4/IPv6 NAT, IPsec
@@ -531,6 +531,7 @@ Based on [GKID Kernels](https://github.com/ahmed-alnassif/GKID-Kernels) by [Ahme
 > [!Tip]
 > **Checksums:**
 > SHA256 checksums for all files in this release are available in [`checksums.txt`](https://github.com/{repo}/releases/download/{tag}/checksums.txt), attached below.
+> To check a zip was built by this repository's workflow, run `gh attestation verify <zip> --repo {repo}`.
 """
 	return body, versions, shared_env, all_builds
 
