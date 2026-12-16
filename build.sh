@@ -404,12 +404,18 @@ if [ "${TODO:-kernel}" = "kernel" ]; then
         || warning "STOCK_NAME: scripts/mkcompile_h not in the expected shape, /proc/version keeps the real compiler"
     fi
 
-    log "Stock kernel release: ${LINUX_VERSION%.*}.${STOCK_SUBLEVEL:-${LINUX_VERSION##*.}}${KERNEL_LOCALVERSION} (${USER}@${HOST})"
+    log "Stock kernel release: ${LINUX_VERSION%.*}.${STOCK_SUBLEVEL:-${LINUX_VERSION##*.}}${KERNEL_LOCALVERSION} (${BUILD_USER}@${BUILD_HOST})"
   fi
 
   config --set-str CONFIG_LOCALVERSION "$KERNEL_LOCALVERSION"
   config --disable CONFIG_LOCALVERSION_AUTO
-  sed -i 's/echo "+"/# echo "+"/g' scripts/setlocalversion
+  # Without LOCALVERSION_AUTO, setlocalversion still appends "+" to the
+  # release when the tree isn't a clean tagged commit, unless LOCALVERSION is
+  # set (even to nothing). Commenting out its short check, as this did, only
+  # covered an untagged tree: AOSP tags its -lts merges (android12-5.10.276_r00),
+  # and on such a tip, with our patches applied, its dirty check added the "+"
+  # instead (run 51: 5.10.276-android12-9-gd5c0b800f887+).
+  export LOCALVERSION=
 fi
 
 export KBUILD_BUILD_USER="$BUILD_USER"
