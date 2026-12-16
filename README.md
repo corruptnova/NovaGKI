@@ -29,7 +29,7 @@ Every line builds from AOSP's GKI kernel source.
 > [!WARNING]
 > Back up your stock `boot.img` before flashing. If a build doesn't boot, flashing it back from recovery or fastboot is the way out.
 >
-> From v26.12.16-r50 on, the installer also copies the boot image it replaces to `/sdcard/NovaGKI/` (next to the zip if it can't write there), named after the kernel in it, for example `boot_a-5.15.149-android14-11-g…-ab12345.img`. It keeps one copy per kernel and doesn't copy NovaGKI's own images, so the copy of your stock boot image stays there when you flash later releases. Copy it to a computer too: a phone that doesn't boot can't give it to fastboot (`fastboot flash boot_a <file>`, with your slot). Sideloaded installs can't keep a copy.
+> From v26.12.16-r51 on, the installer also copies the boot image it replaces to `/sdcard/NovaGKI/` (next to the zip if it can't write there), named after the kernel in it, for example `boot_a-5.15.149-android14-11-g…-ab12345.img`. It keeps one copy per kernel and doesn't copy NovaGKI's own images, so the copy of your stock boot image stays there when you flash later releases. Copy it to a computer too: a phone that doesn't boot can't give it to fastboot (`fastboot flash boot_a <file>`, with your slot). Sideloaded installs can't keep a copy.
 
 ## Variants
 
@@ -67,7 +67,7 @@ You can flash one variant over the other from the running manager. Afterwards:
 
 ## Checking a download
 
-Each zip's SHA-256 is in the release's `checksums.txt`. Releases from v26.12.16-r50 on also carry a signed attestation that the zip was built by this repository's workflow, from the commit the release names. Check one with the [GitHub CLI](https://cli.github.com/) (for older releases it reports that it found no attestation):
+Each zip's SHA-256 is in the release's `checksums.txt`. Releases from v26.12.16-r51 on also carry a signed attestation that the zip was built by this repository's workflow, from the commit the release names. Check one with the [GitHub CLI](https://cli.github.com/) (for older releases it reports that it found no attestation):
 
 ```sh
 gh attestation verify NovaGKI-FinaSU+SuSFS-<release>-<version>.zip --repo corruptnova/NovaGKI
