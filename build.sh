@@ -158,7 +158,9 @@ echo "COMPILER_STRING=$COMPILER_STRING" >> $GITHUB_ENV
 cd $KSRC
 
 echo "::group::[+] pahole installation"
-build_and_install_pahole
+# The kernel needs pahole for its BTF: without it the build fails at the
+# end, or Kconfig drops BTF from it
+build_and_install_pahole || exit 1
 echo "::endgroup::"
 
 echo "::group::[+] Applied patches"

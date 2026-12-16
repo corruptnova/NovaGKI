@@ -1603,6 +1603,43 @@ cleanup_abi_gki_protected_exports() {
     fi
 }
 
+# pahole's source: kernel.org, then its GitHub mirror (Arnaldo Carvalho de
+# Melo's acmel/dwarves, the same history, a few commits behind). GitHub's
+# runners sometimes can't reach git.kernel.org for a while (run 51's clones
+# timed out there), and a build that only tried kernel.org went on without
+# pahole.
+PAHOLE_REPOS="${PAHOLE_REPOS-https://git.kernel.org/pub/scm/devel/pahole/pahole.git https://github.com/acmel/dwarves.git}"
+# Tries per source, and seconds a try may take before it counts as failed
+PAHOLE_CLONE_TRIES="${PAHOLE_CLONE_TRIES:-2}"
+PAHOLE_CLONE_TIMEOUT="${PAHOLE_CLONE_TIMEOUT:-180}"
+
+# Shallow-clone pahole's master into $1 from the first of PAHOLE_REPOS that
+# gives it. A try that hangs (no connection, or below 1 KB/s for a minute) is
+# stopped and counted as failed, instead of waiting out TCP's timeouts.
+clone_pahole() {
+    local dir="$1" repo try
+
+    for repo in $PAHOLE_REPOS; do
+        for ((try = 1; try <= PAHOLE_CLONE_TRIES; try++)); do
+            rm -rf "$dir"
+            # timeout runs the git binary, not the git() wrapper with its 5 tries
+            if timeout "$PAHOLE_CLONE_TIMEOUT" git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=60 \
+                clone -q --depth=1 "$repo" "$dir"; then
+                success "pahole: cloned $(git -C "$dir" log -1 --format='%h (%cs)') from $repo"
+                if [[ "$repo" != "${PAHOLE_REPOS%% *}" ]]; then
+                    echo "::warning::pahole: ${PAHOLE_REPOS%% *} didn't give the clone, so pahole comes from $repo"
+                fi
+                return 0
+            fi
+            warning "pahole: clone from $repo failed (try $try/$PAHOLE_CLONE_TRIES)"
+            [[ $try -lt $PAHOLE_CLONE_TRIES ]] && sleep 15
+        done
+    done
+    rm -rf "$dir"
+    echo "::error::pahole: couldn't clone it from any of $PAHOLE_REPOS. The kernel needs it for its BTF"
+    return 1
+}
+
 build_and_install_pahole() {
     local pahole_dir="$HOME/.local/src/pahole"
     local install_prefix="$HOME/.local"
@@ -1637,16 +1674,7 @@ build_and_install_pahole() {
         }
     fi
 
-    if [[ ! -d "$pahole_dir/.git" ]]; then
-        rm -rf "$pahole_dir"
-        git clone --depth=1 https://git.kernel.org/pub/scm/devel/pahole/pahole.git "$pahole_dir" || {
-            error "failed to clone pahole"
-            return 1
-        }
-    else
-        git -C "$pahole_dir" fetch --depth=1 origin master
-        git -C "$pahole_dir" reset --hard origin/master
-    fi
+    clone_pahole "$pahole_dir" || return 1
 
     local build_dir="$pahole_dir/build"
     rm -rf "$build_dir"
