@@ -260,7 +260,8 @@ jobs:
       - name: Install Dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libdw-dev ccache gh bc bison flex libssl-dev libelf-dev dwarves cpio
+          # No dwarves: build.sh builds pahole from source and removes the packaged one
+          sudo apt-get install -y libdw-dev ccache gh bc bison flex libssl-dev libelf-dev cpio
 
       - name: Restore ccache from release
         if: github.event.inputs.TEST == 'no' && github.event.inputs.TODO != 'defconfig'
