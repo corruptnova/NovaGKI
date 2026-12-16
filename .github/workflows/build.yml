@@ -79,6 +79,11 @@ on:
         type: boolean
         default: false
 
+      KPM:
+        description: "SukiSU Nova only: patch the kernel image with KernelPatch so the manager enables KPM module loading. Off by default - a patched image boots only from a real bootloader (not the QEMU test), so flash-test it on your device before relying on it (see README)"
+        type: boolean
+        default: false
+
       STOCK_NAME:
         description: "Report a stock GKI style kernel release instead of the project name (-NovaGKI-rN-...)"
         type: boolean
@@ -286,6 +291,7 @@ jobs:
           AUTOFDO: ${{ inputs.AUTOFDO }}
           HARDENING: ${{ inputs.HARDENING }}
           BOOT_SPOOF: ${{ inputs.BOOT_SPOOF }}
+          KPM: ${{ inputs.KPM }}
           STOCK_NAME: ${{ inputs.STOCK_NAME }}
           STOCK_VERSION: ${{ inputs.STOCK_VERSION }}
           BUILD_NAME: ${{ matrix.name }}
@@ -483,6 +489,7 @@ jobs:
           AUTOFDO_INPUT: ${{ inputs.AUTOFDO }}
           HARDENING_INPUT: ${{ inputs.HARDENING }}
           BOOT_SPOOF_INPUT: ${{ inputs.BOOT_SPOOF }}
+          KPM_INPUT: ${{ inputs.KPM }}
           STOCK_NAME_INPUT: ${{ inputs.STOCK_NAME }}
         run: python3 .github/scripts/prepare_release.py
 

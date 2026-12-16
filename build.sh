@@ -244,6 +244,7 @@ if [ "$NH" = "true" ] && [ "$No_DS" = "false" ]; then
   apply_patch_file "$NH_PATCH"
   install_rtw88 "$RTW88_REPO" "$RTW88_REF" || exit 1
   adapt_rtw88_to_deflink
+  adapt_rtw88_to_old_kernels || exit 1
 
   if kernel_version_lt "$KERNEL_VERSION" "6.1"; then
     apply_patch_file "$KERNEL_PATCHES/nethunter/0001-wifi-rtw88-rtw8723x-avoid-shared-loop-variable-name-.patch"
@@ -526,7 +527,7 @@ if [ "$KSU" = "SSU" ]; then
       exit 1
     fi
   done
-  success "SukiSU Nova options present: ${SSU_REQUIRED[*]} (KPM: $(grep -qx 'CONFIG_KPM=y' "$OUTDIR/.config" && echo on || echo off))"
+  success "SukiSU Nova options present: ${SSU_REQUIRED[*]} (KPM bridge: $(grep -qx 'CONFIG_KPM=y' "$OUTDIR/.config" && echo on || echo off), image patch: $([ "${KPM:-false}" = "true" ] && echo on || echo off))"
 fi
 
 if [ "${BOOT_SPOOF:-false}" = "true" ]; then
@@ -758,6 +759,15 @@ if [ ! -f "$KERNEL_IMAGE" ];then
   exit 1
 fi
 cp "$KERNEL_IMAGE" .
+# SukiSU Nova KPM (opt-in via KPM=true): the kernel always carries the KPM bridge
+# (CONFIG_KPM=y), but the manager only enables KPM once the image is patched with
+# KernelPatch. A patched image can only be verified by booting on a real device
+# (QEMU can't run it), so patching is off by default - enable KPM and flash-test
+# before relying on it. Patch the installer's copy here; $KERNEL_IMAGE in $OUTDIR
+# stays unpatched for the boot test, which runs on a real bootloader's territory.
+if [ "${KPM:-false}" = "true" ] && grep -qx 'CONFIG_KPM=y' "$OUTDIR/.config"; then
+  patch_image_kpm "$PWD/Image" || exit 1
+fi
 zip -r9 "$WORKDIR/$AK3_ZIP_NAME" ./*
 cd $OLDPWD
 

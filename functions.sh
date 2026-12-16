@@ -358,9 +358,43 @@ install_ksu() {
 SUKISU_NOVA_URL="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
 SUKISU_NOVA_WEB="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
 
+# The server's outages can outlast a quick retry: in run 47 it answered every
+# clone with HTTP 500 from 19:06 to at least 19:47 UTC (17:13 and 18:03 had
+# worked), and android14-5.15-SSU and 6.1-SSU gave up after 25 tries in two
+# minutes. So wait longer between tries: 30s, then 1, 2, 3, 4 and 5 minutes,
+# 7 tries over about 15 minutes. SUKISU_NOVA_CLONE_WAITS sets the waits
+# (seconds, space-separated; empty for a single try).
+SUKISU_NOVA_CLONE_WAITS="${SUKISU_NOVA_CLONE_WAITS-30 60 120 180 240 300}"
+
+# Clone SukiSU Nova from $1 to $2, waiting between tries while the server fails
 clone_sukisu_nova() {
-  rm -rf "$2"
-  git clone -q "$1" "$2"
+  local url="$1" dir="$2" attempt=1 total wait waited=0
+  local -a waits
+  read -ra waits <<< "$SUKISU_NOVA_CLONE_WAITS"
+  total=$((${#waits[@]} + 1))
+
+  while :; do
+    rm -rf "$dir"
+    # command git: the git() wrapper would add 5 tries a few seconds apart.
+    # A transfer below 1 KB/s for 2 minutes is a stall: fail it and try again
+    # rather than wait for the job to time out.
+    if command git -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=120 clone -q "$url" "$dir"; then
+      if [ "$attempt" -gt 1 ]; then
+        success "SukiSU Nova: cloned on try $attempt/$total, after ${waited}s of waiting"
+      fi
+      return 0
+    fi
+    [ "$attempt" -ge "$total" ] && break
+    wait="${waits[attempt - 1]}"
+    [[ "$wait" =~ ^[0-9]+$ ]] || wait=60
+    warning "SukiSU Nova: its server didn't give the clone (try $attempt/$total), trying again in ${wait}s"
+    sleep "$wait"
+    waited=$((waited + wait))
+    attempt=$((attempt + 1))
+  done
+  rm -rf "$dir"
+  error "SukiSU Nova: the clone failed ($total tries, ${waited}s of waiting)"
+  return 1
 }
 
 # SukiSU Nova (since a73ac1b, 28 Nov 2026) picks avc_has_perm()'s
@@ -420,7 +454,7 @@ install_sukisu_nova() {
   local ref="$1" dir="$PWD/KernelSU" drivers="$PWD/drivers" commit
 
   log "Installing SukiSU Nova from $SUKISU_NOVA_URL | $ref"
-  if ! retry clone_sukisu_nova "$SUKISU_NOVA_URL" "$dir"; then
+  if ! clone_sukisu_nova "$SUKISU_NOVA_URL" "$dir"; then
     error "Couldn't clone SukiSU Nova from $SUKISU_NOVA_URL (its GitHub copy is out of date, so there's no fallback)"
     return 1
   fi
@@ -439,6 +473,85 @@ install_sukisu_nova() {
 
   git -C "$dir" log -5 --format="- [%h]($SUKISU_NOVA_WEB/commit/%H) %s" > "$RELEASE_DIR/SukiSU-Nova_changelog.txt"
   success "SukiSU Nova $(git -C "$dir" describe --tags --always 2>/dev/null) ($ref) at $commit"
+}
+
+# CONFIG_KPM=y only builds SukiSU Nova's KPM bridge into the kernel. The bridge
+# probes for a KernelPatch runtime (a hooked __arm64_sys_truncate that answers
+# a magic supercall); without it the manager reports KPM as unsupported. That
+# runtime is injected by patching the built Image with KernelPatch.
+#
+# We use the standalone kptools (the patch tool) with a separate kpimg (the
+# runtime) rather than the all-in-one patch_linux: current patch_linux builds
+# embed an empty 16-byte, version-0 kpimg (a CMake defect, SukiSU_patch#15), so
+# they boot-loop the kernel. kptools + the release's own kpimg carry a real
+# runtime (version != 0). Pinned to a SukiSU-Nova release with sha256 checks; the
+# kpimg has to match the KPM ABI the manager expects, so each piece is
+# overridable: set KPTOOLS_URL / KPIMG_URL (and the matching *_SHA256, or leave a
+# sha empty to skip that check) to use another.
+KPM_PATCHER_BASE="https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases/download/0.14.0"
+KPTOOLS_URL="${KPTOOLS_URL-$KPM_PATCHER_BASE/kptools-linux}"
+KPTOOLS_SHA256="${KPTOOLS_SHA256-a6b912ca964d35427d7fbcd87273abac604970e9746fa0613362be971f07259d}"
+KPIMG_URL="${KPIMG_URL-$KPM_PATCHER_BASE/kpimg}"
+KPIMG_SHA256="${KPIMG_SHA256-ab020f31ca1c058603917e46d8a6691fbce0dd5cdc135a9cd8dc780e89472716}"
+
+# Patch the KPM runtime into the kernel image at $1, in place. A patched image
+# is entered by a real Android bootloader, not QEMU's -kernel, so the boot test
+# runs on the unpatched image and only the installer's copy is patched.
+patch_image_kpm() {
+  local image="$1" dir="$WORKDIR/kpm" ver added
+
+  if [ ! -s "$image" ]; then
+    error "KPM: no image to patch at $image"
+    return 1
+  fi
+  rm -rf "$dir"
+  mkdir -p "$dir"
+  log "Patching KPM into the kernel image with $(simplify_gh_url "$KPTOOLS_URL")"
+  if ! curl -fsSL "$KPTOOLS_URL" -o "$dir/kptools"; then
+    error "KPM: couldn't download kptools from $KPTOOLS_URL"
+    return 1
+  fi
+  if ! curl -fsSL "$KPIMG_URL" -o "$dir/kpimg"; then
+    error "KPM: couldn't download kpimg from $KPIMG_URL"
+    return 1
+  fi
+  if [ -n "$KPTOOLS_SHA256" ] && ! printf '%s  %s\n' "$KPTOOLS_SHA256" "$dir/kptools" | sha256sum -c - >/dev/null 2>&1; then
+    error "KPM: kptools sha256 is $(sha256sum "$dir/kptools" | cut -d' ' -f1), expected $KPTOOLS_SHA256. Set KPTOOLS_SHA256 to match a custom KPTOOLS_URL, or leave it empty to skip the check."
+    return 1
+  fi
+  if [ -n "$KPIMG_SHA256" ] && ! printf '%s  %s\n' "$KPIMG_SHA256" "$dir/kpimg" | sha256sum -c - >/dev/null 2>&1; then
+    error "KPM: kpimg sha256 is $(sha256sum "$dir/kpimg" | cut -d' ' -f1), expected $KPIMG_SHA256. Set KPIMG_SHA256 to match a custom KPIMG_URL, or leave it empty to skip the check."
+    return 1
+  fi
+  chmod +x "$dir/kptools"
+  # Guard against the empty-kpimg bug (SukiSU_patch#15): a real kpimg reports a
+  # non-zero hex version, an empty or placeholder one errors or reports 0. Refuse
+  # to patch with it rather than ship a boot-looping image.
+  ver=$( "$dir/kptools" -v -k "$dir/kpimg" 2>/dev/null | tr -d '[:space:]' )
+  if ! printf '%s' "$ver" | grep -qiE '^0*[1-9a-f][0-9a-f]*$'; then
+    error "KPM: kpimg from $KPIMG_URL has no valid non-zero version (got '${ver:-none}') - it would boot-loop. Refusing to patch. Point KPIMG_URL/KPIMG_SHA256 at a good kpimg."
+    return 1
+  fi
+  log "KPM: kpimg version 0x$ver"
+  cp "$image" "$dir/Image"
+  if ! ( cd "$dir" && ./kptools -p -i ./Image -k ./kpimg -o ./oImage ); then
+    error "KPM: kptools patch failed"
+    return 1
+  fi
+  if [ ! -s "$dir/oImage" ] || cmp -s "$dir/Image" "$dir/oImage"; then
+    error "KPM: kptools produced no patched image"
+    return 1
+  fi
+  # A real patch appends the kpimg (~290 KB). A trivial delta means it silently
+  # wrote a placeholder - don't ship that.
+  added=$(( $(stat -c%s "$dir/oImage") - $(stat -c%s "$dir/Image") ))
+  if [ "$added" -lt 102400 ]; then
+    error "KPM: patched image only grew by $added bytes (expected the ~290 KB kpimg) - refusing to ship a likely boot-looping image."
+    return 1
+  fi
+  cp "$dir/oImage" "$image"
+  rm -rf "$dir"
+  success "KPM: patched the installer's kernel image (kpimg 0x$ver, +$((added / 1024)) KB)"
 }
 
 # FinaSU's Kbuild defaults to stock KernelSU's manager signature, so the
@@ -1142,6 +1255,63 @@ adapt_rtw88_to_deflink() {
     success "rtw88: using the sta->deflink API backported to this $KERNEL_VERSION kernel ($(grep -l 'NovaGKI: this kernel has sta->deflink' "$dir"/*.c "$dir"/*.h | wc -l) files)"
 }
 
+# lwfinger's rtw88 uses two newer kernel APIs without a version check, and the
+# 5.10 and 5.15 lines have neither:
+# - usb.c calls ieee80211_purge_tx_queue(). The 6.1+ lines' mac80211 exports
+#   it; 5.10's and 5.15's keep it internal, so modpost fails ("undefined!").
+#   Call a copy of its body instead, on the ieee80211_free_txskb() they export.
+# - main.c calls the 2-argument device_get_mac_address() of Linux 5.16+, which
+#   returns 0 on success. The older one also takes the buffer length and
+#   returns the buffer, or NULL without an address. 5.15 builds as C11, where
+#   the call is an error. 5.10 builds as C89 with KCFLAGS=-w, which compiled it
+#   silently as an implicit int function: a garbage length, and the success
+#   check backwards. Call a wrapper with the new behaviour instead.
+# Each is detected from the tree, not the version, so a backport is used as is.
+adapt_rtw88_to_old_kernels() {
+    local dir="drivers/net/wireless/realtek/rtw88" compat="" applied=() n
+
+    if ! grep -qE 'EXPORT_SYMBOL(_GPL)?\(ieee80211_purge_tx_queue\)' net/mac80211/*.c 2>/dev/null; then
+        sed -i -E 's/\bieee80211_purge_tx_queue\(/rtw_compat_purge_tx_queue(/g' "$dir"/*.c
+        compat+='
+/* NovaGKI: this mac80211 doesn'"'"'t export ieee80211_purge_tx_queue(); its body */
+static inline void rtw_compat_purge_tx_queue(struct ieee80211_hw *hw,
+					     struct sk_buff_head *skbs)
+{
+	struct sk_buff *skb;
+
+	while ((skb = __skb_dequeue(skbs)))
+		ieee80211_free_txskb(hw, skb);
+}
+'
+        applied+=("ieee80211_purge_tx_queue")
+    fi
+
+    if grep -qE 'void \*device_get_mac_address\(struct device \*dev, char \*addr, int alen\)' include/linux/property.h 2>/dev/null; then
+        sed -i -E 's/\bdevice_get_mac_address\(/rtw_compat_device_get_mac_address(/g' "$dir"/*.c
+        compat+='
+/* NovaGKI: this kernel has the pre-5.16 device_get_mac_address(), which takes
+ * the buffer length and returns the buffer, or NULL without an address
+ */
+#include <linux/property.h>
+static inline int rtw_compat_device_get_mac_address(struct device *dev, char *addr)
+{
+	return device_get_mac_address(dev, addr, ETH_ALEN) ? 0 : -ENOENT;
+}
+'
+        applied+=("device_get_mac_address")
+    fi
+
+    [ -z "$compat" ] && return 0
+    # Before main.h's closing include guard; every rtw88 source includes it
+    n=$(grep -n '^#endif' "$dir/main.h" | tail -1 | cut -d: -f1)
+    if [ -z "$n" ]; then
+        error "rtw88: no include guard at the end of $dir/main.h to add the compat helpers before"
+        return 1
+    fi
+    printf '%s' "$compat" | sed -i "$((n - 1))r /dev/stdin" "$dir/main.h"
+    success "rtw88: using compat helpers for ${applied[*]} on this $KERNEL_VERSION kernel"
+}
+
 # Download a +archive tarball from Gitiles (android.googlesource.com) to $2.
 # Gitiles builds the tarball while it sends it and can end the transfer early
 # without an error, so curl succeeds with a cut-off file: r41's 6.12 BSU job
@@ -1480,16 +1650,87 @@ build_and_install_pahole() {
     return 0
 }
 
+# Upstream 5.10.276 and 5.15.227 made vfs_statx() check vfs_getattr()'s error
+# before using its result ("if (error) goto out_path;"). SuSFS's vfs_statx hunk
+# (KernelSU's su-compat stat hook, and the sus_kstat check right after
+# vfs_getattr) still has the old context, so it's rejected and those hooks were
+# left out of the kernel. Rebase SuSFS's own rejected hunk onto the new
+# context, so it stays whatever SuSFS ships, and apply it: its sus_kstat check
+# then runs after the error check, where the result is valid. Hunks it can't
+# place stay in the .rej for apply_susfs_patches to report.
+fix_susfs_vfs_statx_getattr_check() {
+    local rej="fs/stat.c.rej" fix="fs/stat.c.statx-fix" keep="fs/stat.c.rej-keep" n
+
+    [ -f "$rej" ] || return 0
+    n=$(python3 - "$rej" "$fix" "$keep" <<'PY'
+import re, sys
+rej, fix, keep = sys.argv[1:4]
+lines = open(rej).read().split("\n")
+if lines and lines[-1] == "":
+    lines.pop()
+head, hunks = lines[:2], []
+for l in lines[2:]:
+    if l.startswith("@@ "):
+        hunks.append([l])
+    elif hunks:
+        hunks[-1].append(l)
+getattr_line = " \terror = vfs_getattr(&path, stat, request_mask, flags);"
+moved, kept = [], []
+for h in hunks:
+    if getattr_line not in h:
+        kept.append(h)
+        continue
+    i = h.index(getattr_line)
+    h[i + 1:i + 1] = [" \tif (error)", " \t\tgoto out_path;"]
+    m = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$", h[0])
+    old, new = int(m.group(2) or 1) + 2, int(m.group(4) or 1) + 2
+    h[0] = f"@@ -{m.group(1)},{old} +{m.group(3)},{new} @@{m.group(5)}"
+    moved.append(h)
+for path, hs in ((fix, moved), (keep, kept)):
+    if hs:
+        open(path, "w").write("\n".join(head + [l for h in hs for l in h]) + "\n")
+print(len(moved))
+PY
+) || { warning "SuSFS: couldn't read $rej to rebase its vfs_statx hunk"; return 0; }
+
+    if [ "${n:-0}" -eq 0 ]; then
+        rm -f "$fix" "$keep"
+        return 0
+    fi
+    if patch -p0 --fuzz=0 --dry-run --no-backup-if-mismatch -s < "$fix" >/dev/null 2>&1 &&
+        patch -p0 --fuzz=0 --no-backup-if-mismatch -s < "$fix"; then
+        if [ -f "$keep" ]; then mv "$keep" "$rej"; else rm -f "$rej"; fi
+        success "SuSFS: applied its vfs_statx hook on this kernel's vfs_getattr() error check"
+    else
+        warning "SuSFS: its vfs_statx hunk doesn't apply on this kernel's vfs_statx() either"
+        rm -f "$keep"
+    fi
+    rm -f "$fix"
+    return 0
+}
+
 apply_susfs_patches() {
+    local rej_before rej_left
+
     log "Applying SUSFS patches"
 
     cp -R $SUSFS_PATCHES/fs/* ./fs
     cp -R $SUSFS_PATCHES/include/linux/* ./include/linux/
 
+    rej_before="$(find . -name '*.rej' -not -path './.git/*' | sort)"
     if ! patch -p1 --fuzz=3 < "$SUSFS_PATCHES/50_add_susfs_in_${SUSFS_PATCH}.patch"; then
         if [ "$KERNEL_KMI" = "android13-5.15" ]; then
             fix_namespace_susfs_mount
         fi
+        fix_susfs_vfs_statx_getattr_check
+    fi
+
+    # Whatever's still rejected is a SuSFS hook this kernel is built without:
+    # say so in the run's summary instead of only in the patch output
+    rej_left="$(comm -13 <(printf '%s\n' "$rej_before") <(find . -name '*.rej' -not -path './.git/*' | sort) | sed 's#^\./##' | xargs)"
+    if [ -n "$rej_left" ]; then
+        warning "SuSFS: patch hunks still rejected, so missing from this kernel: $rej_left"
+        echo "::warning::SuSFS: patch hunks didn't apply on $GKI_LINE and are missing from the kernel ($rej_left)"
     fi
 
     if [ "$KERNEL_VERSION" = "6.12" ]; then
