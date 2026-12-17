@@ -109,6 +109,11 @@ backup_boot() {
   fi
 }
 
+# no_magisk_check skips AnyKernel3's Magisk test, which sets magisk_patched, but
+# ak3-core.sh then still compares it with -eq: empty, that prints "ash: bad
+# number". Not checked means not patched.
+magisk_patched=0
+
 split_boot
 backup_boot
 if [ -f "split_img/ramdisk.cpio" ]; then
