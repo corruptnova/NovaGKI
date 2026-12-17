@@ -44,7 +44,9 @@ kernel_version=$(uname -r | awk -F '.' '{print $1"."$2}')
 # android13-5.10). A GKI kernel's release names its KMI's Android number right
 # after the version (5.15.149-android14-11-g...), and the phone's vendor modules
 # are built for that KMI, so refuse a zip for a different one. A kernel that
-# doesn't report it (a NovaGKI build, for example) can't be checked: allow it.
+# doesn't report it (a NovaGKI build without STOCK_NAME, for example) can't be
+# checked: allow it, and say so only on 5.10 and 5.15, the Linux versions with
+# two KMIs. On the others the Linux version check has already settled it.
 # build.sh sets supported_kmi to the zip's KMI, or leaves it empty for a line
 # without one.
 supported_kmi="@ZIP_KMI@"
@@ -52,8 +54,11 @@ if $kernel_supported && [ -n "$supported_kmi" ]; then
   running_release=$(uname -r)
   running_kmi=$(echo "$running_release" | sed -n 's/^[0-9][0-9.]*-\(android[0-9][0-9]*\)-.*/\1/p')
   if [ -z "$running_kmi" ]; then
-    ui_print " " "  -> KMI: can't tell from the running kernel ($running_release)." \
-      "     Make sure this is the $supported_kmi-$supported_kernel zip for your phone."
+    case "$supported_kernel" in
+      5.10|5.15)
+        ui_print " " "  -> KMI: the running kernel's version ($running_release) doesn't name it," \
+          "     so it can't be checked. Make sure this is the $supported_kmi-$supported_kernel zip for your phone." ;;
+    esac
   elif [ "$running_kmi" != "$supported_kmi" ]; then
     kernel_supported=false
     ui_print " " "  -> This zip is for $supported_kmi-$supported_kernel kernels," \

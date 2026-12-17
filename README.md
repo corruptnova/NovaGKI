@@ -22,7 +22,7 @@ These are GKI kernels: one image per kernel line, for every device whose stock k
 Check Settings → About phone → Kernel version, or run `uname -r`, and download the zip for the matching line. The two 5.15 lines are told apart by the Android number: `android14-5.15` zips have `android14` in their name, for example `…-android14-5.15.226.zip`. The Android number in the kernel version is the release the kernel was built for, which can be older than the Android version your phone runs now. The installer stops if the running kernel isn't on the zip's Linux version, or if its version names a different Android number than the zip's KMI (for example an `android13-5.15` zip on a phone running `5.15.149-android14-11-…`).
 
 > [!IMPORTANT]
-> Only the KMIs in the table are built. Devices on `android13-5.10` have the same Linux version as `android12-5.10` but a different KMI, so there's no NovaGKI zip for them. The installer can only check the KMI when the running kernel reports it, as stock kernels do. Over a kernel that doesn't, such as NovaGKI's own (`-NovaGKI-rN-…`), it says so and lets you flash, so pick the zip for your phone's original KMI.
+> Only the KMIs in the table are built. Devices on `android13-5.10` have the same Linux version as `android12-5.10` but a different KMI, so there's no NovaGKI zip for them. The installer can only check the KMI when the running kernel reports it, as stock kernels and NovaGKI's STOCK_NAME builds do. Over a kernel that doesn't, such as a NovaGKI build without STOCK_NAME (`-NovaGKI-rN-…`), it lets you flash. On 5.10 and 5.15, where one Linux version has two KMIs, it also tells you it couldn't check, so pick the zip for your phone's original KMI.
 
 Every line builds from AOSP's GKI kernel source.
 
