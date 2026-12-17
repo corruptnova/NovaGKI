@@ -87,6 +87,13 @@ backup_boot() {
       ui_print " " "  -> Boot backup: the boot image has a @KERNEL_NAME@ kernel ($release), not backed up."
       return 0 ;;
   esac
+  # A STOCK_NAME build reports a stock release, and a copy named after it would
+  # pass for the stock image. @KERNEL_NAME@'s BBRv3 gives it away: every line
+  # has it, and no stock GKI kernel does.
+  if strings "$SPLITIMG/kernel" 2>/dev/null | grep -qx bbr3; then
+    ui_print " " "  -> Boot backup: the boot image has a @KERNEL_NAME@ kernel built with STOCK_NAME ($release), not backed up."
+    return 0
+  fi
 
   for dir in /sdcard/@KERNEL_NAME@ "$(dirname "$ZIPFILE")/@KERNEL_NAME@"; do
     case "$dir" in /sideload/*|/tmp/*) dir=""; continue ;; esac
