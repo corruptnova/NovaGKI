@@ -17,12 +17,13 @@ These are GKI kernels: one image per kernel line, for every device whose stock k
 | 5.15 | 14 | `android14-5.15` | `5.15.` and `android14` |
 | 6.1 | 14 | `android14-6.1` | `6.1.` and `android14` |
 | 6.6 | 15 | `android15-6.6` | `6.6.` and `android15` |
-| 6.12 | 16 | `android16-6.12` | `6.12.` and `android16` |
+| 6.12 | 16 | `android16-6.12`, KMI generation 7 | `6.12.` and `android16-7` |
+| 6.12 | 16 | `android16-6.12`, KMI generation 6 (`gen6-6.12` zips) | `6.12.` and `android16-6` |
 
-Check Settings → About phone → Kernel version, or run `uname -r`, and download the zip for the matching line. The two 5.15 lines are told apart by the Android number: `android14-5.15` zips have `android14` in their name, for example `…-android14-5.15.226.zip`. The Android number in the kernel version is the release the kernel was built for, which can be older than the Android version your phone runs now. The installer stops if the running kernel isn't on the zip's Linux version, or if its version names a different Android number than the zip's KMI (for example an `android13-5.15` zip on a phone running `5.15.149-android14-11-…`).
+Check Settings → About phone → Kernel version, or run `uname -r`, and download the zip for the matching line. The two 5.15 lines are told apart by the Android number: `android14-5.15` zips have `android14` in their name, for example `…-android14-5.15.226.zip`. The Android number in the kernel version is the release the kernel was built for, which can be older than the Android version your phone runs now. The number after the Android number is the KMI generation: `6.12.81-android16-6-…` is generation 6. Google changed most symbol checksums when it moved android16-6.12 from generation 6 to 7 (at 6.12.97), so a 6.12 phone needs the zip for its generation: `…-gen6-6.12.92.zip` for generation 6, the plain `…-6.12.122.zip` for generation 7. On the other lines, every Google release since mid-2025 has the generation NovaGKI builds. The installer stops if the running kernel isn't on the zip's Linux version, or if its version names a different Android number or KMI generation than the zip's (for example an `android13-5.15` zip on a phone running `5.15.149-android14-11-…`, or a generation 7 6.12 zip on `6.12.81-android16-6-…`).
 
 > [!IMPORTANT]
-> Only the KMIs in the table are built. Devices on `android13-5.10` have the same Linux version as `android12-5.10` but a different KMI, so there's no NovaGKI zip for them. The installer can only check the KMI when the running kernel reports it, as stock kernels and NovaGKI's STOCK_NAME builds do. Over a kernel that doesn't, such as a NovaGKI build without STOCK_NAME (`-NovaGKI-rN-…`), it lets you flash. On 5.10 and 5.15, where one Linux version has two KMIs, it also tells you it couldn't check, so pick the zip for your phone's original KMI.
+> Only the KMIs in the table are built. Devices on `android13-5.10` have the same Linux version as `android12-5.10` but a different KMI, so there's no NovaGKI zip for them. The installer can only check the KMI when the running kernel reports it, as stock kernels and NovaGKI's STOCK_NAME builds do. Over a kernel that doesn't, such as a NovaGKI build without STOCK_NAME (`-NovaGKI-rN-…`), it lets you flash. On 5.10 and 5.15, where one Linux version has two KMIs, and on 6.12, which has two generations, it also tells you it couldn't check, so pick the zip for your phone's original KMI and generation.
 
 Every line builds from AOSP's GKI kernel source.
 
@@ -186,7 +187,7 @@ Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** (
 | `TODO` | `kernel` | `kernel` builds and releases; `defconfig` only exports the generated config |
 | `TEST` | `no` | `yes` runs the pipeline without compiling. Its release holds placeholder zips, so it's always a pre-release, whatever `PRERELEASE` says |
 | `LTO` | `fullLTO` | `fullLTO`, `thinLTO` or `noneLTO`. 6.12 always builds without LTO, to match GKI's symbol checksums |
-| `KERNEL_VERSION` | `All` | Kernel line to build: `All`, `5.10`, `5.15` (`android13-5.15`), `android14-5.15`, `6.1`, `6.6` or `6.12` |
+| `KERNEL_VERSION` | `All` | Kernel line to build: `All`, `5.10`, `5.15` (`android13-5.15`), `android14-5.15`, `6.1`, `6.6`, `6.12` or `gen6-6.12` (android16-6.12 at KMI generation 6) |
 | `CLEAN_LTO_CACHE` | on | Clears the ThinLTO cache first |
 | `DROIDSPACES` | on | DroidSpaces support |
 | `NH` | on | NetHunter drivers and patches |
