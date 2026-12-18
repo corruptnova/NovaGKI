@@ -9,10 +9,16 @@
 # the word after -c as the command). From a root shell, or Termux after
 # running su, use: sh /data/local/tmp/post-flash-check.sh
 #
-# Add --suspend [seconds] to also check that the device still suspends
-# (lock the screen when prompted; default wait is 300 seconds):
+# Add --suspend [seconds] to also check that the device still suspends and
+# resumes (default wait 300 seconds). A phone on USB usually doesn't suspend,
+# and unplugging ends an adb shell, so start it in the background, lock the
+# screen and unplug until the wait is over, then read the log:
 #
-#   adb shell sh /data/local/tmp/post-flash-check.sh --suspend
+#   adb shell "su -c 'nohup sh /data/local/tmp/post-flash-check.sh --suspend > /data/local/tmp/suspend-check.log 2>&1 &'"
+#   adb shell "su -c 'cat /data/local/tmp/suspend-check.log'"
+#
+# Suspend attempts that a wakeup event calls off (network traffic, an alarm
+# about to go off) are listed, not counted as failures.
 #
 # Exit status is the number of FAIL results (0 means everything passed or
 # was skipped). Uses only toybox tools that ship with Android.
@@ -204,17 +210,47 @@ else
 fi
 
 STATS=/sys/power/suspend_stats
+# Sum of suspend_stats counters (a missing one counts as 0)
+stat_sum() {
+	sum=0
+	for counter in "$@"; do
+		value=$(cat "$STATS/$counter" 2>/dev/null)
+		sum=$((sum + ${value:-0}))
+	done
+	echo "$sum"
+}
+# "fail" counts suspend attempts that stopped before the device slept
+# (freezing tasks or suspending devices), usually called off by a wakeup
+# event: a network packet, an alarm about to go off. That is normal. A device
+# that fails to resume is not; the kernel counts those per step only.
+RESUME_STEPS="failed_resume failed_resume_early failed_resume_noirq"
 if [ -n "$SUSPEND_WAIT" ]; then
 	if [ -r "$STATS/success" ]; then
 		s0=$(cat "$STATS/success"); f0=$(cat "$STATS/fail")
+		r0=$(stat_sum $RESUME_STEPS)
+		d0=$(dmesg 2>/dev/null | wc -l)
 		info "lock the screen now; waiting ${SUSPEND_WAIT}s (success=$s0 fail=$f0)"
 		sleep "$SUSPEND_WAIT"
 		s1=$(cat "$STATS/success"); f1=$(cat "$STATS/fail")
+		r1=$(stat_sum $RESUME_STEPS)
 		info "after wait: success=$s1 fail=$f1"
-		if [ "$s1" -gt "$s0" ] && [ "$f1" -eq "$f0" ]; then
-			pass "device suspended $((s1 - s0)) time(s) with no failures"
-		elif [ "$f1" -gt "$f0" ]; then
-			fail "$((f1 - f0)) suspend failure(s); see $STATS/last_failed_dev"
+		suspended=$((s1 - s0)); aborted=$((f1 - f0)); resume_failed=$((r1 - r0))
+		last="$(cat "$STATS/last_failed_dev" 2>/dev/null | head -n 1), errno $(cat "$STATS/last_failed_errno" 2>/dev/null | head -n 1), step $(cat "$STATS/last_failed_step" 2>/dev/null | head -n 1)"
+		if [ "$aborted" -gt 0 ]; then
+			info "$aborted suspend attempt(s) called off before sleeping (last: $last)"
+			# Which wakeup sources called them off, from the kernel log of the wait
+			dmesg 2>/dev/null | tail -n +$((d0 + 1)) | grep 'Abort: Pending Wakeup Sources:' \
+				| sed 's/.*Pending Wakeup Sources: *//' | tr ' ' '\n' | grep . \
+				| sort | uniq -c | sort -rn | head -n 5 | while read -r n source; do
+					info "  $source: $n time(s)"
+				done
+		fi
+		if [ "$resume_failed" -gt 0 ]; then
+			fail "$resume_failed resume failure(s) (last: $last)"
+		elif [ "$suspended" -gt 0 ]; then
+			pass "device suspended and resumed $suspended time(s)"
+		elif [ "$aborted" -gt 0 ]; then
+			fail "device never suspended: every attempt was called off (see above)"
 		else
 			fail "device never suspended (screen on, charging, or a wakelock held?)"
 		fi

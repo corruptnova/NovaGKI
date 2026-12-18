@@ -91,7 +91,14 @@ adb push scripts/post-flash-check.sh /data/local/tmp/
 adb shell sh /data/local/tmp/post-flash-check.sh
 ```
 
-Add `--suspend` to also check that the phone still suspends. The exit status is the number of failures.
+Add `--suspend` to also check that the phone still suspends and resumes. A phone doesn't suspend while it's on USB, so start that check in the background, then lock the screen and unplug it until the wait is over (5 minutes by default):
+
+```sh
+adb shell "su -c 'nohup sh /data/local/tmp/post-flash-check.sh --suspend > /data/local/tmp/suspend-check.log 2>&1 &'"
+adb shell "su -c 'cat /data/local/tmp/suspend-check.log'"
+```
+
+Suspend attempts that a wakeup event calls off, such as Wi-Fi traffic or an alarm about to go off, are listed with their causes but don't count as failures. The exit status is the number of failures.
 
 ## What's different from GKID
 
