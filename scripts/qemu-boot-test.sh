@@ -209,13 +209,22 @@ EOF
 # turns any oops into one. pauth-impdef=on makes pointer authentication cheap
 # to emulate. GKI has the PL011 console built in. No network card: the test
 # doesn't need one, and the default one wants a boot ROM from another package.
+# QEMU's virt machine has no secure firmware, so an SMC instruction is
+# undefined there. Gunyah's guest check in android16-6.12 at KMI generation 6
+# (gen6-6.12) makes one directly (arm_smccc_1_1_smc; generation 7 goes through
+# the PSCI conduit), from two built-in initcalls, and the kernel panics before
+# the console starts. On a phone the SMC reaches the firmware, as it does for
+# stock GKI. Skip those two initcalls in the VM only; QEMU isn't a Gunyah guest,
+# and kernels without them ignore the option.
+QEMU_ONLY_ARGS="initcall_blacklist=gunyah_init,gunyah_rm_init"
+
 echo "[*] Booting $NAME in QEMU (timeout ${TIMEOUT}s)"
 start=$(date +%s)
 timeout -k 10 "$TIMEOUT" qemu-system-aarch64 \
 	-M virt -cpu max,pauth-impdef=on -smp 2 -m 2G \
 	-kernel "$IMAGE" -initrd "$WORK/ramdisk.cpio" \
 	-nographic -no-reboot -nic none \
-	-append "console=ttyAMA0 rdinit=/init panic=-1 oops=panic loglevel=7" \
+	-append "console=ttyAMA0 rdinit=/init panic=-1 oops=panic loglevel=7 $QEMU_ONLY_ARGS" \
 	</dev/null >"$LOG" 2>&1
 qemu_rc=$?
 elapsed=$(( $(date +%s) - start ))

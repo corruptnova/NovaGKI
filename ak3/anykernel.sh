@@ -43,22 +43,41 @@ kernel_version=$(uname -r | awk -F '.' '{print $1"."$2}')
 # apart (android13-5.15 and android14-5.15, or android12-5.10 and
 # android13-5.10). A GKI kernel's release names its KMI's Android number right
 # after the version (5.15.149-android14-11-g...), and the phone's vendor modules
-# are built for that KMI, so refuse a zip for a different one. A kernel that
-# doesn't report it (a NovaGKI build, for example) can't be checked: allow it.
-# build.sh sets supported_kmi to the zip's KMI, or leaves it empty for a line
-# without one.
+# are built for that KMI, so refuse a zip for a different one. The number after
+# it is the KMI generation (android16-6 in 6.12.81-android16-6-g...): Google
+# raises it when it breaks the KMI (android16-6.12 went from 6 to 7 at 6.12.97,
+# changing most symbol CRCs), so refuse a zip for a different generation too.
+# A kernel that doesn't report them (a NovaGKI build without STOCK_NAME, for
+# example) can't be checked: allow it, and say so only where one Linux version
+# has more than one NovaGKI zip (5.10 and 5.15: two KMIs; 6.12: two
+# generations). On the others the Linux version check has already settled it.
+# build.sh sets supported_kmi and supported_kmi_gen to the zip's KMI and KMI
+# generation, or leaves them empty for a line without one.
 supported_kmi="@ZIP_KMI@"
+supported_kmi_gen="@ZIP_KMI_GEN@"
 if $kernel_supported && [ -n "$supported_kmi" ]; then
   running_release=$(uname -r)
   running_kmi=$(echo "$running_release" | sed -n 's/^[0-9][0-9.]*-\(android[0-9][0-9]*\)-.*/\1/p')
+  running_kmi_gen=$(echo "$running_release" | sed -n 's/^[0-9][0-9.]*-android[0-9][0-9]*-\([0-9][0-9]*\)-.*/\1/p')
+  zip_kmi="$supported_kmi-$supported_kernel"
+  [ -n "$supported_kmi_gen" ] && zip_kmi="$zip_kmi, KMI generation $supported_kmi_gen,"
   if [ -z "$running_kmi" ]; then
-    ui_print " " "  -> KMI: can't tell from the running kernel ($running_release)." \
-      "     Make sure this is the $supported_kmi-$supported_kernel zip for your phone."
+    case "$supported_kernel" in
+      5.10|5.15|6.12)
+        ui_print " " "  -> KMI: the running kernel's version ($running_release) doesn't name it," \
+          "     so it can't be checked. Make sure this is the $zip_kmi zip for your phone." ;;
+    esac
   elif [ "$running_kmi" != "$supported_kmi" ]; then
     kernel_supported=false
     ui_print " " "  -> This zip is for $supported_kmi-$supported_kernel kernels," \
       "     but this phone runs $running_kmi-$kernel_version ($running_release)." \
       "     Its vendor modules need a kernel built for $running_kmi-$kernel_version."
+  elif [ -n "$supported_kmi_gen" ] && [ -n "$running_kmi_gen" ] && [ "$running_kmi_gen" != "$supported_kmi_gen" ]; then
+    kernel_supported=false
+    ui_print " " "  -> This zip is for $supported_kmi-$supported_kernel KMI generation $supported_kmi_gen," \
+      "     but this phone runs generation $running_kmi_gen ($running_release)." \
+      "     Its vendor modules need a kernel built for generation $running_kmi_gen" \
+      "     (which zip that is: the KMI table in @KERNEL_NAME@'s README)."
   fi
 fi
 
@@ -87,6 +106,13 @@ backup_boot() {
       ui_print " " "  -> Boot backup: the boot image has a @KERNEL_NAME@ kernel ($release), not backed up."
       return 0 ;;
   esac
+  # A STOCK_NAME build reports a stock release, and a copy named after it would
+  # pass for the stock image. @KERNEL_NAME@'s BBRv3 gives it away: every line
+  # has it, and no stock GKI kernel does.
+  if strings "$SPLITIMG/kernel" 2>/dev/null | grep -qx bbr3; then
+    ui_print " " "  -> Boot backup: the boot image has a @KERNEL_NAME@ kernel built with STOCK_NAME ($release), not backed up."
+    return 0
+  fi
 
   for dir in /sdcard/@KERNEL_NAME@ "$(dirname "$ZIPFILE")/@KERNEL_NAME@"; do
     case "$dir" in /sideload/*|/tmp/*) dir=""; continue ;; esac
@@ -108,6 +134,11 @@ backup_boot() {
     ui_print " " "  -> Boot backup: couldn't write $file (storage full?), so it isn't backed up."
   fi
 }
+
+# no_magisk_check skips AnyKernel3's Magisk test, which sets magisk_patched, but
+# ak3-core.sh then still compares it with -eq: empty, that prints "ash: bad
+# number". Not checked means not patched.
+magisk_patched=0
 
 split_boot
 backup_boot
