@@ -773,16 +773,26 @@ AK3_ZIP_NAME=${AK3_ZIP_NAME//REL/$RELEASE}
 # android13-5.15 zip onto an android14-5.15 phone; anykernel.sh also checks
 # the KMI's Android number when the zip has one
 ZIP_KMI="${KERNEL_KMI%%-*}"
+# and its KMI generation (the 6 in 6.12.81-android16-6-g...): the source's
+# KMI_GENERATION, in build.config.constants (6.6 and later) or
+# build.config.common
+ZIP_KMI_GEN="$(sed -n 's/^KMI_GENERATION=\([0-9][0-9]*\)$/\1/p' "$KSRC/build.config.constants" "$KSRC/build.config.common" 2>/dev/null | head -n 1)"
 if [[ "$ZIP_KMI" =~ ^android[0-9]+$ ]]; then
-  success "Installer checks the KMI: $ZIP_KMI-$KERNEL_VERSION"
+  if [ -n "$ZIP_KMI_GEN" ]; then
+    success "Installer checks the KMI: $ZIP_KMI-$KERNEL_VERSION, generation $ZIP_KMI_GEN"
+  else
+    warning "No KMI_GENERATION in $GKI_LINE's source: the installer doesn't check the KMI generation"
+  fi
 else
   warning "No KMI for $GKI_LINE ('$KERNEL_KMI'): the installer only checks the Linux version"
   ZIP_KMI=""
+  ZIP_KMI_GEN=""
 fi
 sed -i \
   -e "s#@KERNEL_STRING@#${KERNEL_NAME} ${RELEASE} ${LINUX_VERSION} ${VARIANT}#" \
   -e "s#@SUPPORTED_KERNEL@#${KERNEL_VERSION}#" \
   -e "s#@ZIP_KMI@#${ZIP_KMI}#" \
+  -e "s#@ZIP_KMI_GEN@#${ZIP_KMI_GEN}#" \
   -e "s#@KERNEL_NAME@#${KERNEL_NAME}#g" \
   -e "s#@ISSUES_URL@#${GKI_RELEASES_REPO}/issues#" \
   anykernel/anykernel.sh
