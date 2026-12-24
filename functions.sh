@@ -1825,6 +1825,42 @@ apply_susfs_patches() {
     echo "SUSFS_VERSION=$SUSFS_VERSION" >> $GITHUB_ENV
 }
 
+# FinaSU's path hiding (d98db12, 24 Dec 2026) calls two SuSFS functions
+# in feature/path_hide.c that no SuSFS branch has in that form:
+# - susfs_is_fuse_dirent_sus_path() doesn't exist, so the kernel doesn't link
+#   (6.1-FSU in run 55)
+# - susfs_is_inode_sus_path() takes only the inode, but on 6.6+ FinaSU declares
+#   it with a mnt_idmap first. C links that without a word, and SuSFS would read
+#   the mnt_idmap as an inode
+# Both are asked about a directory entry: the first one when its inode isn't in
+# memory, which SuSFS's own readdir hooks show as it is, so do the same. FinaSU's
+# manager refuses to turn path hiding on while SuSFS runs, so nothing is lost.
+# Each is only changed while this kernel's SuSFS doesn't match it, so once FinaSU
+# or SuSFS fixes it, nothing is. Run after apply_susfs_patches.
+fix_finasu_path_hide_susfs() {
+  local src="drivers/kernelsu/feature/path_hide.c"
+  local fuse='extern bool susfs_is_fuse_dirent_sus_path(struct super_block *sb, u64 ino);'
+  local idmap='extern bool susfs_is_inode_sus_path(struct mnt_idmap *idmap, struct inode *inode);'
+
+  [ -f "$src" ] || return 0
+
+  if grep -q 'susfs_is_fuse_dirent_sus_path(' "$src" && ! grep -q 'NovaGKI: not in SuSFS' "$src" &&
+    ! grep -rq 'susfs_is_fuse_dirent_sus_path(' fs include/linux/susfs*.h; then
+    if ! grep -qxF "$fuse" "$src"; then
+      error "FinaSU: $src calls susfs_is_fuse_dirent_sus_path(), which SuSFS doesn't have, and declares it in a way this fix doesn't know"
+      return 1
+    fi
+    sed -i 's/^extern bool susfs_is_fuse_dirent_sus_path(struct super_block \*sb, u64 ino);$/static inline bool susfs_is_fuse_dirent_sus_path(struct super_block *sb, u64 ino)\n{\n    return false; \/* NovaGKI: not in SuSFS *\/\n}/' "$src"
+    success "FinaSU: path hiding does without susfs_is_fuse_dirent_sus_path(), which SuSFS doesn't have"
+  fi
+
+  if grep -qF "$idmap" "$src" && grep -q 'susfs_is_inode_sus_path(struct inode \*inode)' fs/susfs.c; then
+    sed -i -e 's/susfs_is_inode_sus_path(struct mnt_idmap \*idmap, struct inode \*inode)/susfs_is_inode_sus_path(struct inode *inode)/' \
+      -e 's/susfs_is_inode_sus_path(file_mnt_idmap(dir), inode)/susfs_is_inode_sus_path(inode)/' "$src"
+    success "FinaSU: path hiding calls susfs_is_inode_sus_path() with only the inode, as SuSFS has it"
+  fi
+}
+
 # BakaSU injects its own SELinux types ("ksu"/"ksu_file") and every module
 # sepolicy.rule type (e.g. "xposed_file"/"xposed_data") through add_type()/
 # add_rule_raw() in kernel/selinux/sepolicy.c, but — unlike stock KernelSU via
