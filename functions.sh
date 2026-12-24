@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
 
 # GKI lines, keyed by the line's ID (GKI_LINE in build.sh): the Linux version
-# for the first KMI on it (5.15 is android13-5.15), or the KMI name for a later
-# KMI on the same Linux version (android14-5.15)
+# for the first KMI on it (5.15 is android13-5.15), the KMI name for a later
+# KMI on the same Linux version (android14-5.15), or genN-<version> for an
+# older KMI generation of a line (gen6-6.12). Google raised android16-6.12 from
+# KMI generation 6 to 7 at 6.12.97 and changed most symbol CRCs, so phones
+# still on a generation 6 kernel (6.12.92 and older, such as Pixels on 6.12.81)
+# need a generation 6 build: gen6-6.12 is built from Google's last generation 6
+# GKI release. The Linux version is always the part after the last "-".
 declare -A ANDROID_RELEASE_FOR_KVER=(
   ["5.10"]="12"
   ["5.15"]="13"
@@ -10,6 +15,7 @@ declare -A ANDROID_RELEASE_FOR_KVER=(
   ["6.1"]="14"
   ["6.6"]="15"
   ["6.12"]="16"
+  ["gen6-6.12"]="16"
 )
 
 declare -A GKI_BRANCH=(
@@ -19,6 +25,7 @@ declare -A GKI_BRANCH=(
   ["6.1"]="android14-6.1"
   ["6.6"]="android15-6.6"
   ["6.12"]="android16-6.12"
+  ["gen6-6.12"]="android16-6.12"
 )
 
 declare -A GKI_AOSP_BRANCH=(
@@ -28,6 +35,9 @@ declare -A GKI_AOSP_BRANCH=(
   ["6.1"]="android14-6.1"  # main branch: the one Google builds GKI releases from; gets Android security fixes first
   ["6.6"]="android15-6.6"  # main branch: same 6.6.144 LTS level as -lts, but gets Android security fixes first
   ["6.12"]="android16-6.12-lts"
+  # Tag: Google's last generation 6 GKI release (6.12.92), which exports
+  # every symbol the earlier generation 6 releases did
+  ["gen6-6.12"]="android16-6.12-2026-09_r24"
 )
 
 declare -A GKI_SUSFS_BRANCH=(
@@ -37,6 +47,7 @@ declare -A GKI_SUSFS_BRANCH=(
   ["6.1"]="gki-android14-6.1"
   ["6.6"]="gki-android15-6.6"
   ["6.12"]="gki-android16-6.12"
+  ["gen6-6.12"]="gki-android16-6.12"
 )
 
 declare -A GKI_SUSFS_COMMIT=(

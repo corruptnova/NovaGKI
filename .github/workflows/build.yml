@@ -32,7 +32,7 @@ on:
           - "fullLTO"
 
       KERNEL_VERSION:
-        description: "GKI kernel line to build"
+        description: "GKI kernel line to build (gen6-6.12: android16-6.12 for phones still on KMI generation 6, uname -r 6.12.x-android16-6-...)"
         default: "All"
         type: choice
         options:
@@ -43,6 +43,7 @@ on:
           - "6.1"
           - "6.6"
           - "6.12"
+          - "gen6-6.12"
 
       CLEAN_LTO_CACHE:
         description: "Clean ThinLTO cache to fix .config bug"
