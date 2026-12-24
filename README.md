@@ -39,7 +39,7 @@ Each release has one zip per variant for each kernel line, named `NovaGKI-<varia
 |---|---|---|---|
 | **FinaSU+SuSFS** | [FinaSU](https://github.com/LyraVoid/FinaSU) | [FinaSU manager](https://github.com/LyraVoid/FinaSU/releases) | FinaSU's own driver, loaded by FinaSU |
 | **BakaSU+SuSFS** | [BakaSU](https://github.com/Baka-SU/BakaSU) | [BakaSU manager](https://github.com/Baka-SU/BakaSU) | Built in when the release notes list it as enabled |
-| **SukiSU-Nova+SuSFS** | [SukiSU Nova](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU) (its `builtin` branch, which has SuSFS) | [SukiSU Nova manager](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/releases) | Built in when the release notes list it as enabled |
+| **SukiSU-Nova+SuSFS** | [SukiSU Nova](https://git.nya.shirkneko.top:20003/shirkneko/SukiSU) (its `builtin` branch, which has SuSFS) | [SukiSU Nova manager](https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/releases) | Built in when the release notes list it as enabled |
 
 All of them include SuSFS v2.4.0, Baseband Guard, NTSync, BBRv3 and the hardening and hiding changes below. Only SukiSU Nova has KPM; it is off by default and enabled with the `KPM` build option (the patched image needs flash-testing on your device first).
 
@@ -212,7 +212,7 @@ To check that GitHub's runners can reach a source on another server, and get a c
 |---|---|
 | `FINASU_REF` | FinaSU branch or tag to build (default `dev`) |
 | `RTW88_REF` | rtw88 branch, tag or commit to build, from [corruptnova/rtw88](https://github.com/corruptnova/rtw88) (default `master`) |
-| `SUKISU_NOVA_REF` | SukiSU Nova branch, tag or commit to build (default `builtin`, which has SuSFS). Its source is only on its [self-hosted server](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU): the GitHub copy is out of date, so a build that can't reach the server fails |
+| `SUKISU_NOVA_REF` | SukiSU Nova branch, tag or commit to build (default `builtin`, which has SuSFS). Its source is only on its [self-hosted server](https://git.nya.shirkneko.top:20003/shirkneko/SukiSU): the GitHub copy is out of date, so a build that can't reach the server fails |
 | `SUKISU_NOVA_CLONE_WAITS` | Seconds to wait between tries when SukiSU Nova's server fails the clone (default `30 60 120 180 240 300`: 7 tries over about 15 minutes; empty for a single try). A clone that stalls below 1 KB/s for 2 minutes counts as a failed try |
 | `PAHOLE_REPOS` | Where to clone pahole (the tool that writes the kernel's BTF type information) from, tried in order, twice each, with each try stopped after `PAHOLE_CLONE_TIMEOUT` seconds (default 180). Default: kernel.org, then its GitHub mirror [acmel/dwarves](https://github.com/acmel/dwarves). A build that gets pahole from neither stops, except on 5.10, whose GKI has no BTF |
 | `KPTOOLS_URL` | The `kptools` patch tool that injects KPM into a SukiSU Nova image (default: the pinned [SukiSU-Nova release](https://github.com/SukiSU-Nova/SukiSU_KernelPatch_patch/releases)) |

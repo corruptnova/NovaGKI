@@ -352,11 +352,11 @@ install_ksu() {
 }
 
 # SukiSU Nova's up-to-date source is only on its self-hosted server (port
-# 20004); the GitHub copy is well out of date, so there's no fallback to it: a
+# 20003); the GitHub copy is well out of date, so there's no fallback to it: a
 # build that can't reach the server fails. Its `builtin` branch carries the
 # KernelSU side of SUSFS, its `main` branch none.
-SUKISU_NOVA_URL="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
-SUKISU_NOVA_WEB="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
+SUKISU_NOVA_URL="https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git"
+SUKISU_NOVA_WEB="https://git.nya.shirkneko.top:20003/shirkneko/SukiSU"
 
 # The server's outages can outlast a quick retry: in run 47 it answered every
 # clone with HTTP 500 from 19:06 to at least 19:47 UTC (17:13 and 18:03 had
