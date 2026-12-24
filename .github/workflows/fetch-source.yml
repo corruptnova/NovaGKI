@@ -3,7 +3,7 @@ permissions:
   contents: read
 
 # Some sources a build could use are on servers that not every network can
-# reach, such as SukiSU Nova's (a self-hosted server on port 20004, whose
+# reach, such as SukiSU Nova's (a self-hosted server on port 20003, whose
 # GitHub copy is well out of date). This checks that GitHub's runners can
 # reach one, and uploads its current source as an artifact, so it can be read
 # and reviewed from places that can't reach the server.
@@ -13,7 +13,7 @@ on:
       URL:
         description: "Git repository to fetch (https://)"
         type: string
-        default: "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
+        default: "https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git"
       REF:
         description: "Branch, tag or commit to fetch (empty: the repository's default branch)"
         type: string

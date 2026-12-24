@@ -90,7 +90,7 @@ ROOT_NAMES = {
 	"KSU": "KernelSU",
 }
 
-SUKISU_NOVA_WEB = "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
+SUKISU_NOVA_WEB = "https://git.nya.shirkneko.top:20003/shirkneko/SukiSU"
 
 LTO_NAMES = {"fullLTO": "Full", "thinLTO": "Thin", "noneLTO": "None"}
 
