@@ -289,6 +289,7 @@ if [ "$KSU" = "FSU" ]; then
     # side is applied here (no 10_enable_susfs_for_ksu.patch)
     clone_susfs
     apply_susfs_patches
+    fix_finasu_path_hide_susfs || exit 1
   fi
 fi
 
