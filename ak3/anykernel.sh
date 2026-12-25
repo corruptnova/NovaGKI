@@ -136,8 +136,9 @@ backup_boot() {
 }
 
 # no_magisk_check skips AnyKernel3's Magisk test, which sets magisk_patched, but
-# ak3-core.sh then still compares it with -eq: empty, that prints "ash: bad
-# number". Not checked means not patched.
+# its core script then still compares it with -eq: empty, that prints "ash: bad
+# number". Not checked means not patched. (Don't write that script's file name in
+# a comment: update-binary searches this file for it and expects one match.)
 magisk_patched=0
 
 split_boot
