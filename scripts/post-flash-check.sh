@@ -83,11 +83,21 @@ if dmesg >/dev/null 2>&1; then
 fi
 
 # --------------------------------------------------------------------------
-section "Vendor modules (force-load / KABI)"
+section "Vendor modules (KMI)"
 if dmesg >/dev/null 2>&1; then
-	ignored=$(dmesg | grep -c "disagrees about version of symbol .*but ignore")
+	# "<module>: disagrees about version of symbol <name>", with ", but ignore..."
+	# in a FORCE_LOAD build, which loads the module all the same
+	mismatched=$(dmesg | grep "disagrees about version of symbol")
 	unknown=$(dmesg | grep -i "unknown symbol")
-	[ "$ignored" -gt 0 ] && info "$ignored symbol version mismatch(es) ignored by the force-load patch"
+	if [ -n "$mismatched" ]; then
+		fail "modules built for another KMI or KMI generation: their symbol versions don't match this kernel's"
+		echo "$mismatched" | sed -e 's/^\[[^]]*\] *//' -e 's/: disagrees about version of symbol.*but ignore.*/ (loaded anyway)/' \
+			-e 's/: disagrees about version of symbol.*/ (refused)/' | sort | uniq -c | sort -rn | head -n 10 | while read -r n module; do
+				echo "         $module: $n symbol(s)"
+			done
+	else
+		pass "every module's symbol versions match"
+	fi
 	if [ -n "$unknown" ]; then
 		fail "modules failed to load with unknown symbols:"
 		echo "$unknown" | head -n 10 | sed 's/^/         /'

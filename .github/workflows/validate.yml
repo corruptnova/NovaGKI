@@ -37,3 +37,28 @@ jobs:
 
       - name: Validate Python syntax
         run: python3 .github/scripts/validate_python.py
+
+  test:
+    name: Test the installer, build functions and on-phone checker
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # The installer's tools are arm64 programs. Newer Ubuntu releases have the
+      # static emulator in qemu-user
+      - name: Install arm64 emulation and a static busybox
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends busybox-static file
+          sudo apt-get install -y -q --no-install-recommends qemu-user-static || sudo apt-get install -y -q --no-install-recommends qemu-user
+
+      - name: Test build.sh's functions and the release notes
+        run: python3 tests/test_build.py
+
+      # Installs the zip onto fake phones, in a chroot
+      - name: Test the installer
+        run: sudo python3 tests/test_installer.py
+
+      - name: Test the on-phone checker
+        run: sudo python3 tests/test_post_flash_check.py

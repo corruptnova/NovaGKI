@@ -75,6 +75,11 @@ on:
         type: boolean
         default: true
 
+      FORCE_LOAD:
+        description: "Load vendor modules whose symbol versions don't match this kernel, instead of refusing them as stock GKI does. Only for a phone whose maker changed the KMI: a mismatched module can crash the phone"
+        type: boolean
+        default: false
+
       BOOT_SPOOF:
         description: "Inject verifiedbootstate=green/device_state=locked/flash.locked=1 on the kernel cmdline so init derives ro.boot.* without resetprop (verify getprop before dropping your spoof module)"
         type: boolean
@@ -96,7 +101,7 @@ on:
         default: ""
 
       PRERELEASE:
-        description: "Publish as a pre-release (off: a full release marked Latest)"
+        description: "Publish as a pre-release (off: a full release marked Latest, if every build succeeds)"
         type: boolean
         default: true
 
@@ -292,6 +297,7 @@ jobs:
           NM: ${{ inputs.NM }}
           AUTOFDO: ${{ inputs.AUTOFDO }}
           HARDENING: ${{ inputs.HARDENING }}
+          FORCE_LOAD: ${{ inputs.FORCE_LOAD }}
           BOOT_SPOOF: ${{ inputs.BOOT_SPOOF }}
           KPM: ${{ inputs.KPM }}
           STOCK_NAME: ${{ inputs.STOCK_NAME }}
@@ -508,6 +514,7 @@ jobs:
           AUTOFDO_INPUT: ${{ inputs.AUTOFDO }}
           HARDENING_INPUT: ${{ inputs.HARDENING }}
           BOOT_SPOOF_INPUT: ${{ inputs.BOOT_SPOOF }}
+          FORCE_LOAD_INPUT: ${{ inputs.FORCE_LOAD }}
           KPM_INPUT: ${{ inputs.KPM }}
           STOCK_NAME_INPUT: ${{ inputs.STOCK_NAME }}
         run: python3 .github/scripts/prepare_release.py
@@ -520,9 +527,11 @@ jobs:
           # The commit that was built, not the branch's latest. The prepare
           # job's temporary branch lets GitHub accept it (see there)
           target_commitish: ${{ github.sha }}
-          # A TEST run's zips are placeholders: always a pre-release, never Latest
-          prerelease: ${{ inputs.PRERELEASE || inputs.TEST == 'yes' }}
-          make_latest: ${{ (inputs.PRERELEASE || inputs.TEST == 'yes') && 'false' || 'true' }}
+          # Always a pre-release, never Latest: a TEST run, whose zips are
+          # placeholders, and a run with failed builds (INCOMPLETE, from
+          # prepare_release.py), as r54 was Latest without FinaSU for 6.x
+          prerelease: ${{ inputs.PRERELEASE || inputs.TEST == 'yes' || env.INCOMPLETE == 'true' }}
+          make_latest: ${{ (inputs.PRERELEASE || inputs.TEST == 'yes' || env.INCOMPLETE == 'true') && 'false' || 'true' }}
           files: |
             release-artifacts/*.zip
             release-artifacts/checksums.txt

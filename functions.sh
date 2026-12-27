@@ -7,7 +7,7 @@
 # KMI generation 6 to 7 at 6.12.97 and changed most symbol CRCs, so phones
 # still on a generation 6 kernel (6.12.92 and older, such as Pixels on 6.12.81)
 # need a generation 6 build: gen6-6.12 is built from Google's last generation 6
-# GKI release. The Linux version is always the part after the last "-".
+# GKI release branch. The Linux version is always the part after the last "-".
 declare -A ANDROID_RELEASE_FOR_KVER=(
   ["5.10"]="12"
   ["5.15"]="13"
@@ -35,9 +35,23 @@ declare -A GKI_AOSP_BRANCH=(
   ["6.1"]="android14-6.1"  # main branch: the one Google builds GKI releases from; gets Android security fixes first
   ["6.6"]="android15-6.6"  # main branch: same 6.6.144 LTS level as -lts, but gets Android security fixes first
   ["6.12"]="android16-6.12-lts"
-  # Tag: Google's last generation 6 GKI release (6.12.92), which exports
-  # every symbol the earlier generation 6 releases did
-  ["gen6-6.12"]="android16-6.12-2026-09_r24"
+  # Google's last generation 6 GKI release (6.12.92), which exports every symbol
+  # the earlier generation 6 releases did. Its branch still gets fixes; the
+  # _rN tags are snapshots of it.
+  ["gen6-6.12"]="android16-6.12-2026-09"
+)
+
+# The KMI generation each line's phones have. The build stops when the source has
+# another one (check_kmi_generation): Google raises it when it breaks the KMI, and
+# phones on the old one can't boot the new one.
+declare -A GKI_KMI_GENERATION=(
+  ["5.10"]="9"
+  ["5.15"]="8"
+  ["android14-5.15"]="11"
+  ["6.1"]="11"
+  ["6.6"]="8"
+  ["6.12"]="7"
+  ["gen6-6.12"]="6"
 )
 
 declare -A GKI_SUSFS_BRANCH=(
@@ -71,6 +85,47 @@ line_file() {
     fi
   done
   return 1
+}
+
+# The KMI generation of the GKI source in $1 (the 6 in 6.12.81-android16-6-g...):
+# KMI_GENERATION, in build.config.constants or build.config.common depending on
+# the line. Empty if the source has none.
+source_kmi_generation() {
+  sed -n 's/^KMI_GENERATION=\([0-9][0-9]*\)$/\1/p' "$1/build.config.constants" "$1/build.config.common" 2>/dev/null | head -n 1
+}
+
+# Stop when the GKI source in $1 isn't at the KMI generation this line's phones
+# have. android16-6.12 went from 6 to 7 without anyone noticing, and r51's 6.12
+# didn't boot on a phone still at 6: the KMI check compares with the source's own
+# ABI, so it passes.
+check_kmi_generation() {
+  local want="${GKI_KMI_GENERATION[$GKI_LINE]:-}" got
+  got="$(source_kmi_generation "$1")"
+  if [ -z "$got" ]; then
+    echo "::error::${GKI_LINE}: no KMI_GENERATION in the kernel source's build.config.constants or build.config.common, so there's no telling which phones this kernel is for. If Google moved it, update source_kmi_generation in functions.sh"
+    return 1
+  elif [ "$got" != "$want" ]; then
+    echo "::error::${GKI_LINE}: the kernel source is at KMI generation $got, but this line is for phones at generation ${want:-(none set)}, which couldn't boot it. Give generation ${want:-?} a line of its own from Google's last release branch for it (as gen6-6.12 has), then set GKI_KMI_GENERATION for $GKI_LINE to $got in functions.sh"
+    return 1
+  fi
+  success "KMI generation $got, as this line's phones have"
+}
+
+# Fill in the @...@ fields of the installer script $1 (ak3/anykernel.sh) for the
+# zip being made, from the variables of the same names
+fill_installer() {
+  sed -i \
+    -e "s#@KERNEL_STRING@#${KERNEL_NAME} ${RELEASE} ${LINUX_VERSION} ${VARIANT}#" \
+    -e "s#@SUPPORTED_KERNEL@#${KERNEL_VERSION}#" \
+    -e "s#@ZIP_KMI@#${ZIP_KMI}#" \
+    -e "s#@ZIP_KMI_GEN@#${ZIP_KMI_GEN}#" \
+    -e "s#@KERNEL_NAME@#${KERNEL_NAME}#g" \
+    -e "s#@ISSUES_URL@#${GKI_RELEASES_REPO}/issues#" \
+    "$1"
+  if grep -q '@[A-Z_]*@' "$1"; then
+    error "$1 still has unfilled fields: $(grep -o '@[A-Z_]*@' "$1" | sort -u | tr '\n' ' ')"
+    return 1
+  fi
 }
 
 resolve_kernel_source() {
@@ -963,22 +1018,23 @@ apply_kernel_patches() {
     return $failed
 }
 
-apply_force_load_module_patch() {
-    local file=""
-
-    if [[ -f "kernel/module/version.c" ]]; then
-        file="kernel/module/version.c"
-    elif [[ -f "kernel/module.c" ]]; then
-        file="kernel/module.c"
-    else
-        warning "Module file not found - skipping force load patch"
+# Vendor modules carry a checksum (CRC) of every kernel symbol they use, and stock
+# GKI refuses a module whose checksums don't match. So does this kernel, unless
+# FORCE_LOAD=true: then a mismatch is only logged and the module runs against
+# kernel structures that may have changed under it. Within a KMI generation
+# nothing should mismatch (stock kernels back to January 2022 and r54 agree on
+# every line), and across generations a refused module is easier to recognize than
+# a crash. It's for phones whose maker changed the KMI.
+setup_module_version_check() {
+    if [ "${FORCE_LOAD:-false}" != "true" ]; then
+        info "Modules with mismatched symbol versions are refused, as on stock GKI (FORCE_LOAD=true loads them)"
         return 0
     fi
 
-    if grep -q "disagrees about version of symbol.*but ignore" "$file"; then
-        success "Force load module patch already applied"
-        return 0
-    fi
+    local file
+    for file in kernel/module/version.c kernel/module.c; do
+        [ -f "$file" ] && break
+    done
 
     python3 - "$file" <<'PYEOF'
 import re
@@ -989,22 +1045,14 @@ path = sys.argv[1]
 with open(path, "r") as f:
     content = f.read()
 
-# Match the specific pr_warn(...) + return 0; pair from check_version()'s
-# bad_version label. This string is unique to that function on both 5.10
-# (kernel/module.c) and 6.1+ (kernel/module/version.c).
+# The pr_warn(...) + return 0; pair at check_version()'s bad_version label. The
+# message is unique to that function in both 5.10 (kernel/module.c) and 6.1+
+# (kernel/module/version.c).
 pattern = re.compile(
-    r'(pr_warn\("%s: disagrees about version of symbol %s\\n",\s*'
-    r'\n?\s*info->name, symname\);\s*\n\s*)return 0;'
+    r'(pr_warn\("%s: disagrees about version of symbol %s)(\\n",\s*'
+    r'info->name, symname\);\s*)return 0;'
 )
-
-def repl(m):
-    prefix = m.group(1).replace(
-        'disagrees about version of symbol %s\\n"',
-        'disagrees about version of symbol %s, but ignore...\\n"',
-    )
-    return prefix + "return 1;"
-
-new_content, n = pattern.subn(repl, content, count=1)
+new_content, n = pattern.subn(r'\1, but ignore...\2return 1;', content, count=1)
 
 if n == 0:
     print("PATCH_PATTERN_NOT_FOUND", file=sys.stderr)
@@ -1015,9 +1063,9 @@ with open(path, "w") as f:
 PYEOF
 
     if [[ $? -eq 0 ]]; then
-        success "Force load module patch applied to $file"
+        success "Modules with mismatched symbol versions are loaded anyway ($file)"
     else
-        warning "Force load module patch pattern not found in $file (source may differ from expected) - skipping"
+        warning "FORCE_LOAD: check_version() in $file is not in the expected shape"
         return 1
     fi
 }
