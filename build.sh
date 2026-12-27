@@ -772,12 +772,10 @@ cp -r "$WORKDIR/ak3" anykernel
 AK3_ZIP_NAME=${AK3_ZIP_NAME//REL/$RELEASE}
 # The installer only checks the Linux version, which would let an
 # android13-5.15 zip onto an android14-5.15 phone; anykernel.sh also checks
-# the KMI's Android number when the zip has one
+# the KMI's Android number when the zip has one, and its KMI generation (the 6
+# in 6.12.81-android16-6-g...)
 ZIP_KMI="${KERNEL_KMI%%-*}"
-# and its KMI generation (the 6 in 6.12.81-android16-6-g...): the source's
-# KMI_GENERATION, in build.config.constants (6.6 and later) or
-# build.config.common
-ZIP_KMI_GEN="$(sed -n 's/^KMI_GENERATION=\([0-9][0-9]*\)$/\1/p' "$KSRC/build.config.constants" "$KSRC/build.config.common" 2>/dev/null | head -n 1)"
+ZIP_KMI_GEN="$(source_kmi_generation "$KSRC")"
 if [[ "$ZIP_KMI" =~ ^android[0-9]+$ ]]; then
   if [ -n "$ZIP_KMI_GEN" ]; then
     success "Installer checks the KMI: $ZIP_KMI-$KERNEL_VERSION, generation $ZIP_KMI_GEN"
@@ -789,18 +787,7 @@ else
   ZIP_KMI=""
   ZIP_KMI_GEN=""
 fi
-sed -i \
-  -e "s#@KERNEL_STRING@#${KERNEL_NAME} ${RELEASE} ${LINUX_VERSION} ${VARIANT}#" \
-  -e "s#@SUPPORTED_KERNEL@#${KERNEL_VERSION}#" \
-  -e "s#@ZIP_KMI@#${ZIP_KMI}#" \
-  -e "s#@ZIP_KMI_GEN@#${ZIP_KMI_GEN}#" \
-  -e "s#@KERNEL_NAME@#${KERNEL_NAME}#g" \
-  -e "s#@ISSUES_URL@#${GKI_RELEASES_REPO}/issues#" \
-  anykernel/anykernel.sh
-if grep -q '@[A-Z_]*@' anykernel/anykernel.sh; then
-  error "anykernel.sh still has unfilled fields: $(grep -o '@[A-Z_]*@' anykernel/anykernel.sh | sort -u | tr '\n' ' ')"
-  exit 1
-fi
+fill_installer anykernel/anykernel.sh || exit 1
 
 cd anykernel
 log "Zipping anykernel"

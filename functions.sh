@@ -73,6 +73,47 @@ line_file() {
   return 1
 }
 
+# The KMI generation of the GKI source in $1 (the 6 in 6.12.81-android16-6-g...):
+# KMI_GENERATION, in build.config.constants or build.config.common depending on
+# the line. Empty if the source has none.
+source_kmi_generation() {
+  sed -n 's/^KMI_GENERATION=\([0-9][0-9]*\)$/\1/p' "$1/build.config.constants" "$1/build.config.common" 2>/dev/null | head -n 1
+}
+
+# Stop when the GKI source in $1 isn't at the KMI generation this line's phones
+# have. android16-6.12 went from 6 to 7 without anyone noticing, and r51's 6.12
+# didn't boot on a phone still at 6: the KMI check compares with the source's own
+# ABI, so it passes.
+check_kmi_generation() {
+  local want="${GKI_KMI_GENERATION[$GKI_LINE]:-}" got
+  got="$(source_kmi_generation "$1")"
+  if [ -z "$got" ]; then
+    echo "::error::${GKI_LINE}: no KMI_GENERATION in the kernel source's build.config.constants or build.config.common, so there's no telling which phones this kernel is for. If Google moved it, update source_kmi_generation in functions.sh"
+    return 1
+  elif [ "$got" != "$want" ]; then
+    echo "::error::${GKI_LINE}: the kernel source is at KMI generation $got, but this line is for phones at generation ${want:-(none set)}, which couldn't boot it. Give generation ${want:-?} a line of its own from Google's last release branch for it (as gen6-6.12 has), then set GKI_KMI_GENERATION for $GKI_LINE to $got in functions.sh"
+    return 1
+  fi
+  success "KMI generation $got, as this line's phones have"
+}
+
+# Fill in the @...@ fields of the installer script $1 (ak3/anykernel.sh) for the
+# zip being made, from the variables of the same names
+fill_installer() {
+  sed -i \
+    -e "s#@KERNEL_STRING@#${KERNEL_NAME} ${RELEASE} ${LINUX_VERSION} ${VARIANT}#" \
+    -e "s#@SUPPORTED_KERNEL@#${KERNEL_VERSION}#" \
+    -e "s#@ZIP_KMI@#${ZIP_KMI}#" \
+    -e "s#@ZIP_KMI_GEN@#${ZIP_KMI_GEN}#" \
+    -e "s#@KERNEL_NAME@#${KERNEL_NAME}#g" \
+    -e "s#@ISSUES_URL@#${GKI_RELEASES_REPO}/issues#" \
+    "$1"
+  if grep -q '@[A-Z_]*@' "$1"; then
+    error "$1 still has unfilled fields: $(grep -o '@[A-Z_]*@' "$1" | sort -u | tr '\n' ' ')"
+    return 1
+  fi
+}
+
 resolve_kernel_source() {
   local ver="$1"
   local branch="${GKI_AOSP_BRANCH[$ver]:-}"
