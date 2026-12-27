@@ -20,10 +20,10 @@ These are GKI kernels: one image per kernel line, for every device whose stock k
 | 6.12 | 16 | `android16-6.12`, KMI generation 7 | `6.12.` and `android16-7` |
 | 6.12 | 16 | `android16-6.12`, KMI generation 6 (`gen6-6.12` zips) | `6.12.` and `android16-6` |
 
-Check Settings → About phone → Kernel version, or run `uname -r`, and download the zip for the matching line. The two 5.15 lines are told apart by the Android number: `android14-5.15` zips have `android14` in their name, for example `…-android14-5.15.226.zip`. The Android number in the kernel version is the release the kernel was built for, which can be older than the Android version your phone runs now. The number after the Android number is the KMI generation: `6.12.81-android16-6-…` is generation 6. Google changed most symbol checksums when it moved android16-6.12 from generation 6 to 7 (at 6.12.97), so a 6.12 phone needs the zip for its generation: `…-gen6-6.12.92.zip` for generation 6, the plain `…-6.12.122.zip` for generation 7. On the other lines, every Google release since mid-2025 has the generation NovaGKI builds. The installer stops if the running kernel isn't on the zip's Linux version, or if its version names a different Android number or KMI generation than the zip's (for example an `android13-5.15` zip on a phone running `5.15.149-android14-11-…`, or a generation 7 6.12 zip on `6.12.81-android16-6-…`).
+Check Settings → About phone → Kernel version, or run `uname -r`, and download the zip for the matching line. The two 5.15 lines are told apart by the Android number: `android14-5.15` zips have `android14` in their name, for example `…-android14-5.15.226.zip`. The Android number in the kernel version is the release the kernel was built for, which can be older than the Android version your phone runs now. The number after the Android number is the KMI generation: `6.12.81-android16-6-…` is generation 6. Google changed most symbol checksums when it moved android16-6.12 from generation 6 to 7 (at 6.12.97), so a 6.12 phone needs the zip for its generation: `…-gen6-6.12.92.zip` for generation 6, the plain `…-6.12.122.zip` for generation 7. On the other lines, every Google release since mid-2025 has the generation NovaGKI builds. The installer stops if your phone's kernel isn't on the zip's Linux version, or if its version names a different Android number or KMI generation than the zip's (for example an `android13-5.15` zip on a phone running `5.15.149-android14-11-…`, or a generation 7 6.12 zip on `6.12.81-android16-6-…`).
 
 > [!IMPORTANT]
-> Only the KMIs in the table are built. Devices on `android13-5.10` have the same Linux version as `android12-5.10` but a different KMI, so there's no NovaGKI zip for them. The installer can only check the KMI when the running kernel reports it, as stock kernels and NovaGKI's STOCK_NAME builds do. Over a kernel that doesn't, such as a NovaGKI build without STOCK_NAME (`-NovaGKI-rN-…`), it lets you flash. On 5.10 and 5.15, where one Linux version has two KMIs, and on 6.12, which has two generations, it also tells you it couldn't check, so pick the zip for your phone's original KMI and generation.
+> Only the KMIs in the table are built. Devices on `android13-5.10` have the same Linux version as `android12-5.10` but a different KMI, so there's no NovaGKI zip for them. The installer checks against the stock kernel in the boot image it replaces, so it also picks right when you install to the other slot after a system update, even one that moves the phone to a new Linux version. When NovaGKI is already in that slot, it goes by the running kernel instead, which only reports its KMI if it's a stock kernel or a NovaGKI STOCK_NAME build. Over a kernel that doesn't, such as a NovaGKI build without STOCK_NAME (`-NovaGKI-rN-…`), it lets you flash. On 5.10 and 5.15, where one Linux version has two KMIs, and on 6.12, which has two generations, it also tells you it couldn't check, so pick the zip for your phone's original KMI and generation.
 
 Every line builds from AOSP's GKI kernel source.
 
@@ -79,7 +79,7 @@ gh attestation verify NovaGKI-FinaSU+SuSFS-<release>-<version>.zip --repo corrup
 [`scripts/post-flash-check.sh`](scripts/post-flash-check.sh) runs on the phone as root. It reports PASS, FAIL or SKIP for each of these:
 
 - the running kernel is this build
-- vendor modules load without `Unknown symbol` errors
+- vendor modules match the kernel's symbol versions and load without `Unknown symbol` errors
 - the wakelock cap
 - the unicode path fix
 - `/proc/config.gz` hiding
@@ -110,7 +110,7 @@ Suspend attempts that a wakeup event calls off, such as Wi-Fi traffic or an alar
 **Kernel source and compatibility**
 - **6.1 source:** built from AOSP's `android14-6.1` instead of GKID's [GKI-Duchamp-6.1](https://github.com/ahmed-alnassif/GKI-Duchamp-6.1) device tree, so 6.1 gets the same patches as the other lines and AOSP fixes as soon as they land.
 - **Security fixes first:** 6.1 and 6.6 build from the main GKI branches (`android14-6.1`, `android15-6.6`), which get Android security fixes first. GKID used `android15-6.6-lts` for 6.6.
-- **Vendor modules load as on stock:** every line keeps stock GKI's KMI, so the symbol checksums your phone's vendor modules rely on match Google's exactly. Every build checks this.
+- **Vendor modules load as on stock:** every line keeps stock GKI's KMI, so the symbol checksums your phone's vendor modules rely on match Google's exactly. Every build checks this, and stops if Google moved a line to a new KMI generation. A module that doesn't match is refused, as on stock; GKID's kernels load it anyway, which the `FORCE_LOAD` build option brings back.
 - **AutoFDO:** 6.6 and 6.12 are optimized with the profile Google ships in the GKI tree.
 
 **Security and hiding**
@@ -205,11 +205,12 @@ Builds run on GitHub Actions. Open the Actions tab, select **NovaGKI Builder** (
 | `BOOT_SPOOF` | off | Adds parameters to the kernel's built-in command line that report a locked bootloader and a verified (green) boot. See [Boot state spoof](#boot-state-spoof) |
 | `KPM` | off | SukiSU Nova only: patch the image with KernelPatch so the manager enables KPM module loading. A patched image boots only from a real bootloader, not the QEMU test, so flash-test it on your device before relying on it |
 | `STOCK_VERSION` | empty | With `STOCK_NAME`: a stock `Linux version …` line, or just a release suffix, to copy from |
-| `PRERELEASE` | on | Publishes a pre-release; off publishes a full release marked Latest |
+| `FORCE_LOAD` | off | Loads vendor modules whose symbol versions don't match the kernel, instead of refusing them. Only for a phone whose maker changed the KMI: a mismatched module can crash the phone |
+| `PRERELEASE` | on | Publishes a pre-release; off publishes a full release marked Latest, unless a build failed: then it's a pre-release too, and the last complete release stays Latest |
 | `BOOT_TEST` | `strict` | Boots each kernel in QEMU and checks its features. `strict` fails the build and leaves that kernel out of the release, `warn` only reports a failure, `off` skips it |
 
 To clear out test builds, run **Clean up pre-releases and old caches** ([`.github/workflows/delete-prereleases.yml`](.github/workflows/delete-prereleases.yml)). It only lists what it would delete unless `DRY_RUN` is off:
-- **`PRERELEASES`:** every `vYY.MM.DD-rN` pre-release and its tag, never full releases. Also builds' leftover `ci/release-*` branches (a build whose release failed leaves one), except those of builds still running or finished within the last day, whose release can still be re-run.
+- **`PRERELEASES`:** every `vYY.MM.DD-rN` pre-release and its tag, including those from full builds with failures, never full releases. Also builds' leftover `ci/release-*` branches (a build whose release failed leaves one), except those of builds still running or finished within the last day, whose release can still be re-run.
 - **`CCACHE`:** the compiler caches on the `ci-ccache-store` release for build variants the builder no longer builds. It works out the current variants from the builder's own build matrix, so their caches stay.
 
 To check that GitHub's runners can reach a source on another server, and get a copy of its current code, run **Fetch a source repository** ([`.github/workflows/fetch-source.yml`](.github/workflows/fetch-source.yml)) with the repository's URL (by default SukiSU Nova's self-hosted one) and, optionally, a branch, tag or commit. The run's summary says whether it got through, and its artifact holds the source with its last 100 commits and every branch and tag, for 7 days.

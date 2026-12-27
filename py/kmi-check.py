@@ -3,10 +3,11 @@
 
 Vendor modules on a device were built against stock GKI. A symbol whose CRC
 differs means its type changed (and possibly its layout); a symbol that is
-missing makes a module that needs it fail with "Unknown symbol". This build
-force-loads modules despite CRC mismatches (0003-kernel-module.c patch), so
-the useful question is which mismatches hit symbols vendor modules actually
-use. The GKI tree lists those per vendor, and this script reports them.
+missing makes a module that needs it fail with "Unknown symbol". The kernel
+refuses a module with a mismatch (or, built with FORCE_LOAD, runs it against
+changed structures), so the question is which mismatches hit symbols vendor
+modules actually use. The GKI tree lists those per vendor, and this script
+reports them.
 
 Finds, in the kernel source tree:
   ABI:          android/abi_gki_aarch64.stg  (6.1, 6.6)

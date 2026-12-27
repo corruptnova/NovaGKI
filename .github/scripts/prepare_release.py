@@ -204,12 +204,18 @@ def failure_text(f):
 	return f"{f['reason']}, so it isn't in this release"
 
 
+def is_incomplete(failed):
+	"""Whether a kernel this run should have made isn't in the release."""
+	return any(not f["in_release"] for f in failed)
+
+
 def failed_builds_note(failed, run_url):
 	if not failed:
 		return ""
 	where = f"[The build run]({run_url}) has the logs." if run_url else "The build run in Actions has the logs."
 	items = "\n".join(f"> - **{f['line']} {f['variant']}**: {failure_text(f)}" for f in failed)
-	return f"> [!Caution]\n> **Not every build succeeded:**\n{items}\n>\n> {where}\n\n"
+	state = "> So this is a pre-release: the last complete release stays the latest one.\n>\n" if is_incomplete(failed) else ""
+	return f"> [!Caution]\n> **Not every build succeeded:**\n{items}\n>\n{state}> {where}\n\n"
 
 
 def variant_traits(build, inputs):
@@ -387,6 +393,7 @@ def build_release_body():
 		"autofdo": os.environ.get("AUTOFDO_INPUT", ""),
 		"hardening": os.environ.get("HARDENING_INPUT", ""),
 		"boot_spoof": os.environ.get("BOOT_SPOOF_INPUT", ""),
+		"force_load": os.environ.get("FORCE_LOAD_INPUT", ""),
 		"kpm": os.environ.get("KPM_INPUT", ""),
 		"stock_name": os.environ.get("STOCK_NAME_INPUT", ""),
 		"test": os.environ.get("TEST_INPUT", ""),
@@ -447,6 +454,12 @@ def build_release_body():
 		else ""
 	)
 
+	force_load = (
+		"- Vendor modules whose symbol versions don't match: loaded anyway (`FORCE_LOAD`)\n"
+		if inputs["force_load"] == "true"
+		else ""
+	)
+
 	notes = [f"- **Bootloop?** {bootloop_advice}"]
 	if has_susfs:
 		susfs_tools = "[ReSuSFS](https://github.com/ahmed-alnassif/ReSuSFS)"
@@ -488,7 +501,7 @@ Based on [GKID Kernels](https://github.com/ahmed-alnassif/GKID-Kernels) by [Ahme
 - DroidSpaces: {status(inputs['droidspaces'])}
 - Built-in NoMount (not in FinaSU builds, which load their own): {status(inputs['nm'])}
 - Stock-style kernel name: {status(inputs['stock_name'])}
-{boot_spoof}
+{boot_spoof}{force_load}
 > [!Important]
 > These are **GKI** kernels, not custom kernels. Each line below supports **all** devices that shipped with the matching Linux version and Android release (stock or AOSP).
 
@@ -537,11 +550,11 @@ Based on [GKID Kernels](https://github.com/ahmed-alnassif/GKID-Kernels) by [Ahme
 > SHA256 checksums for all files in this release are available in [`checksums.txt`](https://github.com/{repo}/releases/download/{tag}/checksums.txt), attached below.
 > To check a zip was built by this repository's workflow, run `gh attestation verify <zip> --repo {repo}`.
 """
-	return body, versions, shared_env, all_builds
+	return body, versions, shared_env, failed
 
 
-def export_github_env(shared_env):
-	"""Expose the release tag and name to the workflow's release step."""
+def export_github_env(shared_env, incomplete):
+	"""Expose the release's tag, name and state to the workflow's release step."""
 	github_env = os.environ.get("GITHUB_ENV")
 	if not github_env:
 		return
@@ -549,13 +562,18 @@ def export_github_env(shared_env):
 	with open(github_env, "a") as f:
 		f.write(f"RELEASE={shared_env['RELEASE']}\n")
 		f.write(f"RELEASE_NAME={shared_env['RELEASE_NAME']}\n")
+		f.write(f"INCOMPLETE={'true' if incomplete else 'false'}\n")
 
 
 def main():
-	body, versions, shared_env, all_builds = build_release_body()
+	body, versions, shared_env, failed = build_release_body()
 	with open("release_body.md", "w") as f:
 		f.write(body)
-	export_github_env(shared_env)
+	incomplete = is_incomplete(failed)
+	export_github_env(shared_env, incomplete)
+	if incomplete:
+		missing = ", ".join(f"{f['line']} {f['variant']}" for f in failed if not f["in_release"])
+		print(f"::warning::Published as a pre-release, since these kernels are missing: {missing}")
 	print(f"[+] release_body.md written for lines: {', '.join(versions)}")
 
 
