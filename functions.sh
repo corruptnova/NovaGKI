@@ -1506,8 +1506,19 @@ setup_gki_clang() {
 # rustc 1.82.0 (LLVM 19.1.1) with clang r536225 (LLVM 19.0.1) compiled 6.12's
 # Rust ashmem init into a trap right after its first lock, and every boot
 # panicked (r32); Android's 1.82.0 (LLVM 19.0.1) compiles it correctly.
+# Take the exact build the source names, patch level (.pN) included: 1.82.0.p2
+# fixes incorrect unwind tables. main-kernel-2025 is the branch that has them.
 GKI_RUST_REPO="https://android.googlesource.com/platform/prebuilts/rust"
-GKI_RUST_COMMIT="b9c747ff3d3c30c2014b6f94f8599415010ac37f"
+GKI_RUST_COMMIT="5c78b1e636b2bf68d46a6980437590fddca64147"  # main-kernel-2025
+
+# This doesn't make a phone's own rust_binder.ko load, and nothing here can.
+# Google names Rust symbols its own way (RUSTC_FORCE_RUSTC_VERSION=rustc-android
+# in kernel/build), but the names and CRCs also change with the kernel's Rust
+# source and config, so that module only fits the kernel it was built with. Of
+# the 71 Rust symbols a Pixel 10's 6.12.81 module needs, Google's unmodified
+# 6.12.92 lacks 4 and has other CRCs for 24. A phone that boots with
+# binder.impl=rust falls back to C binder, as Google designed. Don't set that
+# variable: a FORCE_LOAD kernel would then load the mismatched binder driver.
 
 # 6.12+ GKI builds parts of the kernel in Rust: ashmem (CONFIG_ASHMEM depends
 # on RUST), the Rust binder module and its vendor hooks. Without a Rust
@@ -1519,16 +1530,17 @@ GKI_RUST_COMMIT="b9c747ff3d3c30c2014b6f94f8599415010ac37f"
 # Fails rather than fall back to another rustc, which can build a kernel that
 # doesn't boot.
 setup_rust_toolchain() {
-    local ksrc="$1" bindgen_ver="0.69.5" ver dir dest archive libdir
+    local ksrc="$1" bindgen_ver="0.69.5" ver rustc_ver dest archive libdir
 
     if ! grep -q '^CONFIG_RUST=y' "$ksrc/arch/arm64/configs/gki_defconfig" 2>/dev/null; then
         info "No Rust in this line's GKI config - skipping the Rust toolchain"
         return 0
     fi
 
-    # e.g. RUSTC_VERSION=1.82.0.p2 (Android's patch level) -> linux-x86/1.82.0
+    # rustc --version doesn't name Android's patch level (1.82.0.p2 says
+    # 1.82.0-dev), so the install directory does
     ver=$(sed -n 's/^RUSTC_VERSION=//p' "$ksrc/build.config.constants" 2>/dev/null)
-    dir=$(echo "$ver" | sed -E 's/\.p[0-9]+$//')
+    rustc_ver="${ver%.p[0-9]*}"
     if [[ -z "$ver" ]]; then
         error "RUSTC_VERSION not found in build.config.constants"
         return 1
@@ -1536,16 +1548,16 @@ setup_rust_toolchain() {
 
     # Keep the toolchain inside the work dir: build.sh's disk cleanup before the
     # kernel build deletes ~/.cargo and ~/.rustup, and Kconfig re-checks Rust then
-    dest="${WORKDIR:-$PWD}/.rust/android-$dir"
+    dest="${WORKDIR:-$PWD}/.rust/android-$ver"
     export CARGO_HOME="${WORKDIR:-$PWD}/.rust/cargo"
-    if [[ -x "$dest/bin/rustc" ]] && "$dest/bin/rustc" --version | grep -q "^rustc $dir"; then
-        success "Google Rust $dir already installed"
+    if [[ -x "$dest/bin/rustc" ]] && "$dest/bin/rustc" --version | grep -q "^rustc $rustc_ver"; then
+        success "Google Rust $ver already installed"
     else
         log "Downloading Google's Rust $ver (the toolchain GKI's Rust code is built with)"
-        archive="${WORKDIR:-$PWD}/.rust/rust-$dir.tar.gz"
+        archive="${WORKDIR:-$PWD}/.rust/rust-$ver.tar.gz"
         rm -rf "$dest" && mkdir -p "$dest"
-        if ! download_gitiles_archive "$GKI_RUST_REPO/+archive/$GKI_RUST_COMMIT/linux-x86/$dir.tar.gz" "$archive"; then
-            error "Failed to download Rust $dir from $GKI_RUST_REPO at $GKI_RUST_COMMIT (if this line now pins a newer Rust, update GKI_RUST_COMMIT)"
+        if ! download_gitiles_archive "$GKI_RUST_REPO/+archive/$GKI_RUST_COMMIT/linux-x86/$ver.tar.gz" "$archive"; then
+            error "Failed to download Rust $ver from $GKI_RUST_REPO at $GKI_RUST_COMMIT (if this line now pins a newer Rust, update GKI_RUST_COMMIT)"
             rm -rf "$archive" "$dest"
             return 1
         fi
@@ -1553,14 +1565,14 @@ setup_rust_toolchain() {
         # and the library sources: the other targets' std are most of the archive
         if ! tar -xzf "$archive" -C "$dest" --wildcards bin/rustc bin/rustdoc bin/rustfmt bin/cargo \
             lib64 'lib/lib*.so' lib/rustlib/src lib/rustlib/x86_64-unknown-linux-gnu lib/rustlib/etc; then
-            error "Failed to extract Rust $dir"
+            error "Failed to extract Rust $ver"
             # A partial install could pass the "already installed" check next time
             rm -rf "$archive" "$dest"
             return 1
         fi
         rm -f "$archive"
-        if ! "$dest/bin/rustc" --version | grep -q "^rustc $dir"; then
-            error "Rust $dir archive doesn't contain rustc $dir: $("$dest/bin/rustc" --version 2>&1)"
+        if ! "$dest/bin/rustc" --version | grep -q "^rustc $rustc_ver"; then
+            error "Rust $ver archive doesn't contain rustc $rustc_ver: $("$dest/bin/rustc" --version 2>&1)"
             return 1
         fi
     fi
@@ -1580,7 +1592,7 @@ setup_rust_toolchain() {
         export LIBCLANG_PATH="$(cd "$libdir" && pwd)"
     fi
 
-    success "Rust toolchain: $(rustc --version), $(bindgen --version), libclang from ${LIBCLANG_PATH:-the system}"
+    success "Rust toolchain: $ver, $(rustc --version), $(bindgen --version), libclang from ${LIBCLANG_PATH:-the system}"
 }
 
 # Zero heap memory on free by default without CONFIG_INIT_ON_FREE_DEFAULT_ON.
