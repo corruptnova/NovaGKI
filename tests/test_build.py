@@ -122,6 +122,69 @@ class ForceLoad(TempDir):
 		self.assertEqual(forcing, [])
 
 
+class RustToolchain(TempDir):
+	"""GKI's Rust code is built with the exact compiler build the source names."""
+
+	def setUp(self):
+		super().setUp()
+		self.write("ksrc/arch/arm64/configs/gki_defconfig", "CONFIG_RUST=y\n")
+		self.source("1.82.0.p2")
+		# What an archive holds: a rustc that, like Google's, doesn't name its patch level
+		self.tool("archive/bin/rustc", "rustc 1.82.0-dev (f6e511eec 2024-10-15)")
+		for f in ("bin/rustdoc", "bin/rustfmt", "bin/cargo", "lib64/libc++.so", "lib/libstd.so", "lib/rustlib/src/x",
+		          "lib/rustlib/x86_64-unknown-linux-gnu/x", "lib/rustlib/etc/x"):
+			self.write(f"archive/{f}", "")
+		self.tool("work/.rust/cargo/bin/bindgen", "bindgen 0.69.5")
+
+	def source(self, version):
+		self.write("ksrc/build.config.constants", f"RUSTC_VERSION={version}\n")
+
+	def tool(self, path, version):
+		self.write(path, f"#!/bin/sh\necho '{version}'\n").chmod(0o755)
+
+	def setup_toolchain(self, published="1.82.0 1.82.0.p1 1.82.0.p2"):
+		"""Run it with Google's server replaced by one that has the published versions."""
+		return bash(f"""
+			download_gitiles_archive() {{
+				local name="${{1##*/}}"
+				echo "$name" >> '{self.dir}/downloads'
+				[[ " {published} " == *" ${{name%.tar.gz}} "* ]] || return 1
+				tar -czf "$2" -C '{self.dir}/archive' bin lib lib64
+			}}
+			setup_rust_toolchain '{self.dir}/ksrc' || exit 1
+			echo "RUSTC=$(command -v rustc)"
+		""", WORKDIR=str(self.dir / "work"))
+
+	def downloads(self):
+		f = self.dir / "downloads"
+		return f.read_text().split() if f.exists() else []
+
+	def test_installs_the_exact_build_the_source_names(self):
+		r = self.setup_toolchain()
+		self.assertEqual(r.returncode, 0, r.stdout)
+		self.assertEqual(self.downloads(), ["1.82.0.p2.tar.gz"])
+
+	def test_another_patch_level_is_not_taken_for_it(self):
+		self.source("1.82.0")
+		self.assertEqual(self.setup_toolchain().returncode, 0)
+		self.source("1.82.0.p2")
+		r = self.setup_toolchain()
+		self.assertEqual(r.returncode, 0, r.stdout)
+		self.assertEqual(self.downloads(), ["1.82.0.tar.gz", "1.82.0.p2.tar.gz"])
+		self.assertRegex(r.stdout, r"RUSTC=\S*1\.82\.0\.p2/bin/rustc")
+
+	def test_an_installed_one_is_reused(self):
+		self.setup_toolchain()
+		self.assertEqual(self.setup_toolchain().returncode, 0)
+		self.assertEqual(self.downloads(), ["1.82.0.p2.tar.gz"])
+
+	def test_an_unpublished_build_stops_instead_of_falling_back(self):
+		r = self.setup_toolchain(published="1.82.0 1.82.0.p1")
+		self.assertNotEqual(r.returncode, 0)
+		self.assertIn("1.82.0.p2", r.stdout)
+		self.assertNotIn("RUSTC=", r.stdout)
+
+
 class ReleaseState(TempDir):
 	"""A run with failed builds is published as a pre-release, never as Latest."""
 
