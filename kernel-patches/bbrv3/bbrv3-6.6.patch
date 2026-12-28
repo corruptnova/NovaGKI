@@ -385,7 +385,7 @@ index 2dfb12230..605104365 100644
 +	default "bbr3" if DEFAULT_BBR3
  	default "cubic"
  
- config TCP_MD5SIG
+ config TCP_SIGPOOL
 diff --git a/net/ipv4/Makefile b/net/ipv4/Makefile
 index b18ba8ef9..fd8a4cf3a 100644
 --- a/net/ipv4/Makefile
